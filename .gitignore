@@ -1,0 +1,9 @@
+data/
+outputs/
+checkpoints/
+*.nc
+*.grib
+*.grib2
+.env
+__pycache__/
+.venv/
