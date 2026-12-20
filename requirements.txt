@@ -1,0 +1,6 @@
+numpy>=1.26,<3.0
+xarray>=2024.1.0
+cfgrib>=0.9.10
+eccodes>=1.6.0
+netCDF4>=1.6.0
+matplotlib>=3.8.0
