@@ -1,0 +1,49 @@
+# NCPOR Goa AIWP Onboarding Configuration
+# Unverified cluster/checkpoint details are marked as TODO (verify with professor/NCPOR).
+
+dataset:
+  grib_path: "data/acb7bd6ab1dbb9c62654059fb2651c10.grib"
+  region_name: "India-only ERA5 subset"
+
+outputs:
+  dir: "outputs"
+  inspect_json: "outputs/grib_inspection.json"
+  inspect_md: "outputs/grib_gap_report.md"
+  nc_path: "outputs/era5_india_sample.nc"
+
+conversion:
+  default_num_steps: 4  # 4 x 6h = 24h bounded sample for local 16 GB RAM safety
+  netcdf_format: "NETCDF4"
+
+graphcast_contract:
+  model_mode: "base_only"
+  fine_tune: false
+  eval_steps: 1
+  min_input_timesteps: 2
+  expected_time_step_hours: 6
+  expected_global_lat_span: [-90.0, 90.0]
+  expected_global_lon_span_deg: 359.0
+  required_surface_vars:
+    - "t2m"
+    - "u10"
+    - "v10"
+    - "msl"
+    - "tp"
+  required_pressure_vars:
+    - "z"
+    - "u"
+    - "v"
+    - "t"
+    - "q"
+    - "w"
+  required_static_or_forcing_vars:
+    - "lsm"
+    - "geopotential_at_surface"
+    - "toa_incident_solar_radiation"
+
+ncpor_handoff:
+  cluster_host: "TODO (verify with professor/NCPOR)"
+  gpu_partition: "TODO (verify with professor/NCPOR)"
+  python_env: "TODO (verify with professor/NCPOR)"
+  checkpoint_path: "TODO (verify with professor/NCPOR)"
+  global_era5_input_path: "TODO (verify with professor/NCPOR)"
