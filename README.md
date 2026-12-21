@@ -1,19 +1,23 @@
-# ERA5 Ingestion Workspace
+# ERA5 Ingestion & GraphCast Workspace
 
-This repository contains the ERA5 reanalysis ingestion script and tests for downloading global hourly single-level and pressure-level GRIB datasets from the Copernicus Climate Data Store (CDS).
+This repository contains the ERA5 reanalysis ingestion pipeline, GRIB-to-GraphCast schema validation bridge, and a low-resolution GraphCast inference proof-of-concept (PoC).
 
 ## Project Structure
 
 ```text
 configs/
-  onboarding.yaml        # Placeholder config (currently empty)
-datasets/                # ERA5 ingestion output directory
-outputs/                 # Empty outputs directory
+  onboarding.yaml                  # Placeholder config (currently empty)
+datasets/                          # Immutable raw ERA5 GRIB output directory
+outputs/                           # PoC predictions, bridged NetCDFs, and plots
 scripts/
-  ingest_era5.py         # Hourly ERA5 CDS downloader (2017-2026)
-  test_ingest.py         # Unit tests and optional live CDS smoke test
-ingest_intructions.md    # Detailed setup, CDS credentials, and HPC batch guide
-requirements.txt         # Core Python dependencies
+  ingest_era5.py                   # Hourly ERA5 CDS downloader (2017-2026)
+  test_ingest.py                   # Unit tests and optional live CDS smoke test
+  inspect_grib_schema.py           # GRIB-to-GraphCast schema bridge & validator
+  run_graphcast_poc.py             # GraphCast_small (1.0 deg) inference PoC
+  test_graphcast_bridge.py         # Offline smoke tests for schema bridge
+ingest_intructions.md              # Detailed CDS setup, ingestion, and HPC batch guide
+graphcast_infer_instructions.md    # GraphCast PoC, schema bridge, and Zarr prep guide
+requirements.txt                   # Python dependencies for ingestion, GRIB, and tests
 ```
 
 ## Setup
@@ -34,19 +38,18 @@ Run commands from the repository root.
    source .venv/bin/activate
    ```
 
-2. Install the project dependencies and the ingestion/test packages (`cdsapi` and `pytest` are not in `requirements.txt`):
+2. Install the project dependencies:
 
    ```bash
    python -m pip install --upgrade pip
    python -m pip install -r requirements.txt
-   
    ```
 
-3. For real downloads (and the live smoke test), configure your CDS API credentials in `~/.cdsapirc` (or `CDSAPI_URL` / `CDSAPI_KEY` environment variables) and accept the terms on the CDS portal for:
+3. For real CDS downloads (and the live smoke test), configure `~/.cdsapirc` (or `CDSAPI_URL` / `CDSAPI_KEY`) and accept the CDS terms for:
    - `reanalysis-era5-single-levels`
    - `reanalysis-era5-pressure-levels`
 
-See [ingest_intructions.md](ingest_intructions.md) for full CDS credential setup and HPC Slurm submission instructions.
+See [ingest_intructions.md](ingest_intructions.md) for CDS credential setup and HPC Slurm submission, and [graphcast_infer_instructions.md](graphcast_infer_instructions.md) for Colab/Linux GraphCast setup.
 
 ## ERA5 Ingestion (`scripts/ingest_era5.py`)
 
@@ -69,15 +72,35 @@ See [ingest_intructions.md](ingest_intructions.md) for full CDS credential setup
 
 Do not run the full multi-year global download interactively on an HPC login node; submit it as a batch job as described in [ingest_intructions.md](ingest_intructions.md).
 
-## Running Tests (`scripts/test_ingest.py`)
+## GraphCast Schema Bridge & Inference PoC
 
-Run non-live unit and dry-run tests from the repository root (requires `cdsapi` and `pytest` installed in the active environment):
+1. **Validate & bridge a downloaded GRIB pair:**
+
+   ```bash
+   python scripts/inspect_grib_schema.py \
+     --single datasets/single_levels/era5_single_2024.grib \
+     --pressure datasets/pressure_levels/2024/era5_pressure_2024_01.grib \
+     --target-deg 1.0 \
+     --out-nc outputs/bridged_sample_1deg.nc
+   ```
+
+2. **Run the `GraphCast_small` PoC (Colab T4 GPU or Linux/WSL2):**
+
+   ```bash
+   python scripts/run_graphcast_poc.py --steps 4
+   ```
+
+See [graphcast_infer_instructions.md](graphcast_infer_instructions.md) for full details, Zarr merge planning, and NOAA reference notes.
+
+## Running Tests
+
+Run offline unit and schema-bridge smoke tests from the repository root:
 
 ```bash
 pytest -q -m "not live"
 ```
 
-Optional live smoke test (downloads one day, `00:00` and `06:00`, for a small bounding box `[25.0, 65.0, 5.0, 85.0]` in 2024; requires working CDS credentials):
+Optional live CDS smoke test (downloads one day, `00:00` and `06:00`, for bounding box `[25.0, 65.0, 5.0, 85.0]` in 2024; requires valid CDS credentials):
 
 ```bash
 pytest -q -m live

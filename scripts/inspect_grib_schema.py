@@ -122,6 +122,7 @@ def validate_and_bridge(
     ds_pressure: xr.Dataset,
     init_time: np.datetime64 | None = None,
     target_resolution_deg: float | None = None,
+    lead_steps: int = 0,
 ) -> tuple[xr.Dataset | None, ValidationReport]:
     """Validate ERA5 single + pressure datasets and build a GraphCast-aligned slice."""
     errors: list[str] = []
@@ -160,39 +161,43 @@ def validate_and_bridge(
 
     t_curr = np.datetime64(common_times[-1], "ns") if init_time is None else np.datetime64(init_time, "ns")
     t_prev = t_curr - np.timedelta64(6, "h")
-    if t_prev not in common_times:
-        errors.append(f"Missing 6h lookback timestamp {t_prev} for init_time {t_curr}.")
+    required_times = [t_prev, t_curr] + [
+        t_curr + np.timedelta64(6 * step, "h") for step in range(1, lead_steps + 1)
+    ]
+    missing_times = [str(np.datetime64(t, "m")) for t in required_times if t not in common_times]
+    if missing_times:
+        errors.append(f"Missing required 6h timesteps {missing_times} for init_time {t_curr}.")
 
-    # 4. NaN / Inf checks on the two input timesteps
+    # 4. NaN / Inf checks on the required timesteps
     if not errors:
         for name in SINGLE_VAR_MAP:
-            arr = ds_s[name].sel(time=[t_prev, t_curr]).values
+            arr = ds_s[name].sel(time=required_times).values
             if not np.all(np.isfinite(arr)):
                 errors.append(f"Non-finite values (NaN/Inf) in single-level '{name}'.")
         for name in PRESSURE_VAR_MAP:
-            arr = ds_p[name].sel(time=[t_prev, t_curr]).values
+            arr = ds_p[name].sel(time=required_times).values
             if not np.all(np.isfinite(arr)):
                 errors.append(f"Non-finite values (NaN/Inf) in pressure-level '{name}'.")
 
     if errors:
         return None, ValidationReport(False, errors, warnings, {})
 
-    # 5. Build GraphCast-aligned dataset with [t-6h, t]
+    # 5. Build GraphCast-aligned dataset with [t-6h, t, ...lead_steps]
     out_vars: dict[str, xr.DataArray] = {}
     for short_name, gc_name in SINGLE_VAR_MAP.items():
         if short_name == "tp":
             try:
-                out_vars[gc_name] = compute_tp_6hr(ds_s["tp"], [t_prev, t_curr])
+                out_vars[gc_name] = compute_tp_6hr(ds_s["tp"], required_times)
             except ValueError as exc:
                 warnings.append(
-                    f"{exc} Falling back to 1-step tp for t_prev={t_prev} (OK for smoke check, not production)."
+                    f"{exc} Falling back to 1-step tp (OK for smoke check, not production)."
                 )
-                out_vars[gc_name] = ds_s["tp"].sel(time=[t_prev, t_curr]).rename(gc_name)
+                out_vars[gc_name] = ds_s["tp"].sel(time=required_times).rename(gc_name)
         else:
-            out_vars[gc_name] = ds_s[short_name].sel(time=[t_prev, t_curr]).rename(gc_name)
+            out_vars[gc_name] = ds_s[short_name].sel(time=required_times).rename(gc_name)
 
     for short_name, gc_name in PRESSURE_VAR_MAP.items():
-        out_vars[gc_name] = ds_p[short_name].sel(time=[t_prev, t_curr]).rename(gc_name)
+        out_vars[gc_name] = ds_p[short_name].sel(time=required_times).rename(gc_name)
 
     bridged = xr.Dataset(out_vars)
 

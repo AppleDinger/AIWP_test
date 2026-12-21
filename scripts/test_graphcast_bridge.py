@@ -8,7 +8,7 @@ import inspect_grib_schema as bridge
 
 def _make_synthetic_era5(include_all_levels: bool = True):
     times = np.array(
-        [np.datetime64("2024-01-01T00:00:00") + np.timedelta64(h, "h") for h in range(13)],
+        [np.datetime64("2024-01-01T00:00:00") + np.timedelta64(h, "h") for h in range(48)],
         dtype="datetime64[ns]",
     )
     lat = np.linspace(90.0, -90.0, 19)  # descending, like raw ERA5 GRIB
@@ -58,6 +58,20 @@ def test_bridge_validates_and_computes_6h_tp():
     # 6 hourly steps * 0.001 m = 0.006 m
     assert np.allclose(bridged["total_precipitation_6hr"].values, 0.006)
     assert bridged.sizes["time"] == 2
+
+
+def test_bridge_2day_6step_window():
+    ds_s, ds_p = _make_synthetic_era5(include_all_levels=True)
+    bridged, report = bridge.validate_and_bridge(
+        ds_s,
+        ds_p,
+        init_time=np.datetime64("2024-01-01T18:00:00"),
+        lead_steps=4,
+    )
+    assert report.ok, report.errors
+    assert bridged is not None
+    assert bridged.sizes["time"] == 6
+    assert np.allclose(bridged["total_precipitation_6hr"].values, 0.006)
 
 
 def test_bridge_fails_on_missing_pressure_levels():

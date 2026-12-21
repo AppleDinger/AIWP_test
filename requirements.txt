@@ -4,5 +4,9 @@ cfgrib>=0.9.10
 eccodes>=1.6.0
 netCDF4>=1.6.0
 matplotlib>=3.8.0
-pytest>=7.0.0
-cdsapi>=0.6.0
+cdsapi>=0.7.0
+pytest>=8.0.0
+
+# Optional (Colab / Linux GPU) for GraphCast inference PoC (scripts/run_graphcast_poc.py):
+# Install per graphcast_infer_instructions.md:
+#   jax / jaxlib, dm-haiku, gcsfs, git+https://github.com/google-deepmind/graphcast.git
