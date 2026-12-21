@@ -1,125 +1,84 @@
-# ERA5 India and GraphCast Workspace
+# ERA5 Ingestion Workspace
 
-This workspace audits a regional ERA5 GRIB dataset, converts it to NetCDF,
-creates basic temperature and wind plots, and assesses whether the data is
-compatible with base GraphCast inference.
+This repository contains the ERA5 reanalysis ingestion script and tests for downloading global hourly single-level and pressure-level GRIB datasets from the Copernicus Climate Data Store (CDS).
 
-## Dataset summary
+## Project Structure
 
-- **GRIB source:** `data/acb7bd6ab1dbb9c62654059fb2651c10.grib`
-- **Time coverage:** 2017-01-01 00:00 UTC through 2026-12-15 12:00 UTC
-- **Cadence:** 6-hourly, 14,543 timestamps
-- **Region:** latitude 6.25-39.25 N, longitude 64.50-98.75 E
-- **Grid:** 0.25 degree latitude by 0.25 degree longitude
-- **Variables:** `t2m` (2 m temperature), `u100` and `v100` (100 m wind components)
-
-The source file is roughly 1.6 GB. It has no missing timestamps at the 6-hour
-cadence and no NaNs or infinities in the first timestep's three variables.
-
-## GraphCast readiness
-
-The current India-only ERA5 subset is **not ready** for base GraphCast inference.
-Base GraphCast requires:
-
-- global spatial coverage;
-- pressure-level variables and a vertical coordinate;
-- surface variables such as `u10`, `v10`, `msl`, and `tp`;
-- required static and forcing fields;
-- JAX, JAXlib, dm-haiku, and GraphCast packages.
-
-The regional dataset contains only `t2m`, `u100`, and `v100`. A complete global
-ERA5 variable set and local GraphCast runtime would be required before inference
-can be attempted.
+```text
+configs/
+  onboarding.yaml        # Placeholder config (currently empty)
+datasets/                # ERA5 ingestion output directory
+outputs/                 # Empty outputs directory
+scripts/
+  ingest_era5.py         # Hourly ERA5 CDS downloader (2017-2026)
+  test_ingest.py         # Unit tests and optional live CDS smoke test
+ingest_intructions.md    # Detailed setup, CDS credentials, and HPC batch guide
+requirements.txt         # Core Python dependencies
+```
 
 ## Setup
 
-Run all commands from the repository root.
+Run commands from the repository root.
 
-```cmd
-python -m venv .venv
-.venv\Scripts\activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+1. Create and activate a virtual environment:
+
+   ```powershell
+   python -m venv .venv
+   .venv\Scripts\Activate.ps1
+   ```
+
+   On Linux/macOS:
+
+   ```bash
+   python -m venv .venv
+   source .venv/bin/activate
+   ```
+
+2. Install the project dependencies and the ingestion/test packages (`cdsapi` and `pytest` are not in `requirements.txt`):
+
+   ```bash
+   python -m pip install --upgrade pip
+   python -m pip install -r requirements.txt
+   
+   ```
+
+3. For real downloads (and the live smoke test), configure your CDS API credentials in `~/.cdsapirc` (or `CDSAPI_URL` / `CDSAPI_KEY` environment variables) and accept the terms on the CDS portal for:
+   - `reanalysis-era5-single-levels`
+   - `reanalysis-era5-pressure-levels`
+
+See [ingest_intructions.md](ingest_intructions.md) for full CDS credential setup and HPC Slurm submission instructions.
+
+## ERA5 Ingestion (`scripts/ingest_era5.py`)
+
+`scripts/ingest_era5.py` downloads hourly ERA5 reanalysis data in 1-year outer chunks (default: `2017`–`2026`). With the default `split_pressure_by_month=True`, files are written under `datasets/` at the repository root:
+
+- Single levels: `datasets/single_levels/era5_single_<YEAR>.grib`
+- Pressure levels: `datasets/pressure_levels/<YEAR>/era5_pressure_<YEAR>_<MM>.grib`
+
+### Included Variables and Levels
+
+- **Single-level variables (`SINGLE_VARS`):** `10m_u_component_of_wind`, `10m_v_component_of_wind`, `2m_dewpoint_temperature`, `2m_temperature`, `mean_sea_level_pressure`, `sea_surface_temperature`, `surface_pressure`, `total_precipitation`
+- **Pressure-level variables (`PRESSURE_VARS`):** `geopotential`, `specific_humidity`, `temperature`, `u_component_of_wind`, `v_component_of_wind`, `vertical_velocity`
+- **Pressure levels (`PRESSURE_LEVELS_13`, hPa):** `50`, `100`, `150`, `200`, `250`, `300`, `400`, `500`, `600`, `700`, `850`, `925`, `1000`
+
+### Key Behavior
+
+- **Idempotent resume:** Existing non-empty `.grib` files are skipped automatically.
+- **Atomic writes:** Downloads write to `.grib.part` and rename to `.grib` only after completion.
+- **Dry run & customization:** `ingest_era5_yearly(...)` supports `dry_run=True`, `area=[North, West, South, East]`, custom year/month/day/hour subsets, and `split_pressure_by_month=False`.
+
+Do not run the full multi-year global download interactively on an HPC login node; submit it as a batch job as described in [ingest_intructions.md](ingest_intructions.md).
+
+## Running Tests (`scripts/test_ingest.py`)
+
+Run non-live unit and dry-run tests from the repository root (requires `cdsapi` and `pytest` installed in the active environment):
+
+```bash
+pytest -q -m "not live"
 ```
 
-PowerShell users can activate the environment with:
+Optional live smoke test (downloads one day, `00:00` and `06:00`, for a small bounding box `[25.0, 65.0, 5.0, 85.0]` in 2024; requires working CDS credentials):
 
-```powershell
-.venv\Scripts\Activate.ps1
-```
-
-## Scripts and workflow
-
-### 1. Convert and audit the GRIB file
-
-```cmd
-python scripts\ingest_grib.py
-```
-
-This opens the configured GRIB file with `cfgrib`, writes a NetCDF copy, normalizes
-latitude and longitude coordinate names, sorts latitude in ascending order, and
-writes an ingest audit.
-
-Outputs:
-
-- `outputs/era5_india_ingested.nc`
-- `outputs/ingest_report.txt`
-
-### 2. Plot 2 m temperature
-
-```cmd
-python scripts\plot_temp.py
-```
-
-Plots the first timestep of `t2m`, converts Kelvin to degrees Celsius for the
-plot only, and writes `outputs/temp_2m.png`.
-
-### 3. Plot 100 m wind speed
-
-```cmd
-python scripts\plot_wind_speed.py
-```
-
-Combines `u100` and `v100` for the first timestep and writes
-`outputs/wind_speed_100m.png`.
-
-### 4. GraphCast inference
-
-```cmd
-python scripts\run_graphcast_infer.py
-```
-
-`run_graphcast_infer.py` is currently a placeholder and has no implementation.
-It will require a compatible global ERA5 input, GraphCast weights, and the
-GraphCast JAX runtime before this command can perform inference.
-
-## Generated outputs
-
-- `outputs/era5_india_ingested.nc` - cleaned and compressed NetCDF copy
-- `outputs/era5_india_sample.nc` - existing sample NetCDF dataset
-- `outputs/ingest_report.txt` - ingest dimensions, variables, time coverage,
-  ranges, NaN/infinity checks, and duplicate-timestamp audit
-- `outputs/grib_inspection.json` - machine-readable GRIB structure and
-  GraphCast-readiness assessment
-- `outputs/grib_gap_report.md` - human-readable GraphCast compatibility report
-- `outputs/temp_2m.png` - first-timestep 2 m temperature plot
-- `outputs/wind_speed_100m.png` - first-timestep 100 m wind-speed plot
-
-## Repository layout
-
-```text
-data/
-  acb7bd6ab1dbb...grib
-  acb7bd6ab1dbb...grib.5b7b6.idx
-scripts/
-  ingest_grib.py
-  inspect_grib.py
-  plot_temp.py
-  plot_wind_speed.py
-  run_graphcast_infer.py
-outputs/
-configs/
-  onboarding.yaml
-requirements.txt
-README.md
+```bash
+pytest -q -m live
 ```

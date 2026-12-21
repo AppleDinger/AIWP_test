@@ -1,0 +1,68 @@
+"""Offline smoke tests for the GRIB-to-GraphCast schema bridge."""
+
+import numpy as np
+import xarray as xr
+
+import inspect_grib_schema as bridge
+
+
+def _make_synthetic_era5(include_all_levels: bool = True):
+    times = np.array(
+        [np.datetime64("2024-01-01T00:00:00") + np.timedelta64(h, "h") for h in range(13)],
+        dtype="datetime64[ns]",
+    )
+    lat = np.linspace(90.0, -90.0, 19)  # descending, like raw ERA5 GRIB
+    lon = np.linspace(0.0, 350.0, 36)
+    levels = (
+        list(bridge.EXPECTED_PRESSURE_LEVELS_HPA)
+        if include_all_levels
+        else [500, 850, 1000]
+    )
+
+    s_data = {
+        "t2m": (("time", "latitude", "longitude"), np.full((len(times), len(lat), len(lon)), 290.0)),
+        "u10": (("time", "latitude", "longitude"), np.ones((len(times), len(lat), len(lon)))),
+        "v10": (("time", "latitude", "longitude"), np.zeros((len(times), len(lat), len(lon)))),
+        "msl": (("time", "latitude", "longitude"), np.full((len(times), len(lat), len(lon)), 101325.0)),
+        "tp": (("time", "latitude", "longitude"), np.full((len(times), len(lat), len(lon)), 0.001)),
+    }
+    ds_single = xr.Dataset(
+        s_data,
+        coords={"time": times, "latitude": lat, "longitude": lon},
+    )
+
+    p_shape = (len(times), len(levels), len(lat), len(lon))
+    p_data = {
+        var: (("time", "isobaricInhPa", "latitude", "longitude"), np.ones(p_shape))
+        for var in bridge.PRESSURE_VAR_MAP
+    }
+    ds_pressure = xr.Dataset(
+        p_data,
+        coords={"time": times, "isobaricInhPa": levels, "latitude": lat, "longitude": lon},
+    )
+    return ds_single, ds_pressure
+
+
+def test_bridge_validates_and_computes_6h_tp():
+    ds_s, ds_p = _make_synthetic_era5(include_all_levels=True)
+    bridged, report = bridge.validate_and_bridge(
+        ds_s,
+        ds_p,
+        init_time=np.datetime64("2024-01-01T12:00:00"),
+    )
+    assert report.ok, report.errors
+    assert bridged is not None
+    # Lat should be sorted ascending (-90 -> 90)
+    assert bridged["lat"].values[0] < bridged["lat"].values[-1]
+    assert list(bridged["level"].values) == list(bridge.EXPECTED_PRESSURE_LEVELS_HPA)
+    # 6 hourly steps * 0.001 m = 0.006 m
+    assert np.allclose(bridged["total_precipitation_6hr"].values, 0.006)
+    assert bridged.sizes["time"] == 2
+
+
+def test_bridge_fails_on_missing_pressure_levels():
+    ds_s, ds_p = _make_synthetic_era5(include_all_levels=False)
+    bridged, report = bridge.validate_and_bridge(ds_s, ds_p)
+    assert not report.ok
+    assert bridged is None
+    assert any("Pressure levels mismatch" in e for e in report.errors)

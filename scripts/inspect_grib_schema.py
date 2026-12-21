@@ -1,0 +1,251 @@
+"""GRIB-to-GraphCast schema inspection and validation bridge.
+
+Validates downloaded ERA5 single-level and pressure-level GRIB files against
+GraphCast's 13-level schema, computes 6-hour precipitation accumulation from
+hourly ERA5 `tp`, checks `[t - 6h, t]` lookback alignment, and optionally writes
+a GraphCast-ready NetCDF slice.
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+from pathlib import Path
+import sys
+from typing import Iterable
+
+import numpy as np
+import xarray as xr
+
+EXPECTED_PRESSURE_LEVELS_HPA = (
+    50, 100, 150, 200, 250, 300, 400, 500, 600, 700, 850, 925, 1000,
+)
+
+# cfgrib shortName -> GraphCast canonical variable name
+SINGLE_VAR_MAP = {
+    "t2m": "2m_temperature",
+    "u10": "10m_u_component_of_wind",
+    "v10": "10m_v_component_of_wind",
+    "msl": "mean_sea_level_pressure",
+    "tp": "total_precipitation_6hr",
+}
+
+OPTIONAL_SINGLE_VAR_MAP = {
+    "d2m": "2m_dewpoint_temperature",
+    "sp": "surface_pressure",
+    "sst": "sea_surface_temperature",
+}
+
+PRESSURE_VAR_MAP = {
+    "z": "geopotential",
+    "q": "specific_humidity",
+    "t": "temperature",
+    "u": "u_component_of_wind",
+    "v": "v_component_of_wind",
+    "w": "vertical_velocity",
+}
+
+STATIC_AND_FORCING_VARS = (
+    "geopotential_at_surface",
+    "land_sea_mask",
+    "toa_incident_solar_radiation",
+)
+
+
+@dataclass
+class ValidationReport:
+    ok: bool
+    errors: list[str]
+    warnings: list[str]
+    summary: dict[str, object]
+
+
+def open_grib_no_idx(path: Path) -> xr.Dataset:
+    """Open a GRIB file with cfgrib without writing .idx sidecar files."""
+    return xr.open_dataset(
+        path,
+        engine="cfgrib",
+        backend_kwargs={"indexpath": ""},
+    )
+
+
+def _normalize_coords(ds: xr.Dataset) -> xr.Dataset:
+    rename = {}
+    if "latitude" in ds.coords and "lat" not in ds.coords:
+        rename["latitude"] = "lat"
+    if "longitude" in ds.coords and "lon" not in ds.coords:
+        rename["longitude"] = "lon"
+    if "isobaricInhPa" in ds.coords and "level" not in ds.coords:
+        rename["isobaricInhPa"] = "level"
+    if rename:
+        ds = ds.rename(rename)
+
+    # GraphCast expects ascending lat (-90..90), lon (0..360), and level (50..1000)
+    if "lat" in ds.coords and ds["lat"].size > 1 and ds["lat"].values[0] > ds["lat"].values[-1]:
+        ds = ds.sortby("lat")
+    if "lon" in ds.coords:
+        lon = ds["lon"].values
+        if np.any(lon < 0):
+            ds = ds.assign_coords(lon=(ds["lon"] % 360.0)).sortby("lon")
+        elif ds["lon"].size > 1 and lon[0] > lon[-1]:
+            ds = ds.sortby("lon")
+    if "level" in ds.coords and ds["level"].size > 1 and ds["level"].values[0] > ds["level"].values[-1]:
+        ds = ds.sortby("level")
+    if "time" in ds.coords and ds["time"].size > 1:
+        ds = ds.sortby("time")
+    return ds
+
+
+def compute_tp_6hr(tp_hourly: xr.DataArray, target_times: Iterable[np.datetime64]) -> xr.DataArray:
+    """Sum hourly ERA5 `tp` (m) over the 6-hour window (t-5h .. t] for each target time."""
+    slices = []
+    available = set(tp_hourly["time"].values.astype("datetime64[h]"))
+    for t in target_times:
+        t_h = np.datetime64(t, "h")
+        window = [t_h - np.timedelta64(offset, "h") for offset in range(5, -1, -1)]
+        missing = [str(w) for w in window if w not in available]
+        if missing:
+            raise ValueError(
+                f"Cannot compute 6h precipitation at {t_h}; missing hourly steps: {missing}"
+            )
+        acc = tp_hourly.sel(time=[np.datetime64(w, "ns") for w in window]).sum(dim="time")
+        acc = acc.expand_dims(time=[np.datetime64(t, "ns")])
+        slices.append(acc)
+    out = xr.concat(slices, dim="time")
+    out.name = "total_precipitation_6hr"
+    out.attrs["units"] = "m"
+    return out
+
+
+def validate_and_bridge(
+    ds_single: xr.Dataset,
+    ds_pressure: xr.Dataset,
+    init_time: np.datetime64 | None = None,
+    target_resolution_deg: float | None = None,
+) -> tuple[xr.Dataset | None, ValidationReport]:
+    """Validate ERA5 single + pressure datasets and build a GraphCast-aligned slice."""
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    ds_s = _normalize_coords(ds_single)
+    ds_p = _normalize_coords(ds_pressure)
+
+    # 1. Check required variables
+    for short_name in SINGLE_VAR_MAP:
+        if short_name not in ds_s.data_vars:
+            errors.append(f"Missing single-level variable: {short_name}")
+    for short_name in PRESSURE_VAR_MAP:
+        if short_name not in ds_p.data_vars:
+            errors.append(f"Missing pressure-level variable: {short_name}")
+
+    # 2. Check pressure levels
+    if "level" not in ds_p.coords:
+        errors.append("Missing pressure coordinate ('level' / 'isobaricInhPa').")
+    else:
+        levels = tuple(int(round(v)) for v in ds_p["level"].values)
+        if levels != EXPECTED_PRESSURE_LEVELS_HPA:
+            errors.append(
+                f"Pressure levels mismatch: got {levels}, expected {EXPECTED_PRESSURE_LEVELS_HPA}"
+            )
+
+    # 3. Check 6-hour lookback alignment: need [t - 6h, t] plus hourly tp for (t-11h..t]
+    if "time" not in ds_s.coords or "time" not in ds_p.coords:
+        errors.append("Missing 'time' coordinate.")
+        return None, ValidationReport(False, errors, warnings, {})
+
+    common_times = np.intersect1d(ds_s["time"].values, ds_p["time"].values)
+    if common_times.size == 0:
+        errors.append("No overlapping timestamps between single-level and pressure-level files.")
+        return None, ValidationReport(False, errors, warnings, {})
+
+    t_curr = np.datetime64(common_times[-1], "ns") if init_time is None else np.datetime64(init_time, "ns")
+    t_prev = t_curr - np.timedelta64(6, "h")
+    if t_prev not in common_times:
+        errors.append(f"Missing 6h lookback timestamp {t_prev} for init_time {t_curr}.")
+
+    # 4. NaN / Inf checks on the two input timesteps
+    if not errors:
+        for name in SINGLE_VAR_MAP:
+            arr = ds_s[name].sel(time=[t_prev, t_curr]).values
+            if not np.all(np.isfinite(arr)):
+                errors.append(f"Non-finite values (NaN/Inf) in single-level '{name}'.")
+        for name in PRESSURE_VAR_MAP:
+            arr = ds_p[name].sel(time=[t_prev, t_curr]).values
+            if not np.all(np.isfinite(arr)):
+                errors.append(f"Non-finite values (NaN/Inf) in pressure-level '{name}'.")
+
+    if errors:
+        return None, ValidationReport(False, errors, warnings, {})
+
+    # 5. Build GraphCast-aligned dataset with [t-6h, t]
+    out_vars: dict[str, xr.DataArray] = {}
+    for short_name, gc_name in SINGLE_VAR_MAP.items():
+        if short_name == "tp":
+            try:
+                out_vars[gc_name] = compute_tp_6hr(ds_s["tp"], [t_prev, t_curr])
+            except ValueError as exc:
+                warnings.append(
+                    f"{exc} Falling back to 1-step tp for t_prev={t_prev} (OK for smoke check, not production)."
+                )
+                out_vars[gc_name] = ds_s["tp"].sel(time=[t_prev, t_curr]).rename(gc_name)
+        else:
+            out_vars[gc_name] = ds_s[short_name].sel(time=[t_prev, t_curr]).rename(gc_name)
+
+    for short_name, gc_name in PRESSURE_VAR_MAP.items():
+        out_vars[gc_name] = ds_p[short_name].sel(time=[t_prev, t_curr]).rename(gc_name)
+
+    bridged = xr.Dataset(out_vars)
+
+    # Optional downsample (e.g., 0.25 deg -> 1.0 deg for GraphCast_small on Colab)
+    if target_resolution_deg is not None:
+        new_lat = np.arange(-90.0, 90.0 + 1e-9, target_resolution_deg)
+        new_lon = np.arange(0.0, 360.0 - 1e-9, target_resolution_deg)
+        bridged = bridged.interp(lat=new_lat, lon=new_lon, method="linear")
+
+    warnings.append(
+        "Static/forcing fields not in ingest_era5.py (must be attached before model forward): "
+        + ", ".join(STATIC_AND_FORCING_VARS)
+    )
+
+    summary = {
+        "init_time": str(np.datetime64(t_curr, "m")),
+        "lookback_time": str(np.datetime64(t_prev, "m")),
+        "lat_shape": int(bridged.sizes["lat"]),
+        "lon_shape": int(bridged.sizes["lon"]),
+        "level_shape": int(bridged.sizes["level"]),
+        "variables": list(bridged.data_vars),
+    }
+    return bridged, ValidationReport(True, errors, warnings, summary)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Inspect and validate ERA5 GRIBs for GraphCast.")
+    parser.add_argument("--single", type=Path, required=True, help="Path to single-level .grib")
+    parser.add_argument("--pressure", type=Path, required=True, help="Path to pressure-level .grib")
+    parser.add_argument("--init-time", type=str, default=None, help="ISO timestamp for t (default: latest common)")
+    parser.add_argument("--target-deg", type=float, default=None, help="Optional regrid resolution (e.g. 1.0)")
+    parser.add_argument("--out-nc", type=Path, default=None, help="Optional output NetCDF path")
+    args = parser.parse_args()
+
+    ds_s = open_grib_no_idx(args.single)
+    ds_p = open_grib_no_idx(args.pressure)
+    init_t = np.datetime64(args.init_time, "ns") if args.init_time else None
+
+    bridged, report = validate_and_bridge(ds_s, ds_p, init_time=init_t, target_resolution_deg=args.target_deg)
+    for w in report.warnings:
+        print(f"[WARN] {w}")
+    if not report.ok or bridged is None:
+        for e in report.errors:
+            print(f"[FAIL] {e}", file=sys.stderr)
+        return 1
+
+    print("[PASS] Schema validation succeeded:", report.summary)
+    if args.out_nc is not None:
+        args.out_nc.parent.mkdir(parents=True, exist_ok=True)
+        bridged.to_netcdf(args.out_nc)
+        print(f"[SAVED] {args.out_nc}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
