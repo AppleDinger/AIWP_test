@@ -1,5 +1,19 @@
 # ERA5 Ingestion & GraphCast Workspace
 
+## **NOTE for Downloader (Offline HPC Setup — Read First)**
+
+> **IMPORTANT: IF PREPARING THIS REPO FOR AN OFFLINE / AIR-GAPPED HPC, PLEASE READ [`download_specs.md`](download_specs.md) FIRST.**
+>
+> **To automatically download all required Python wheels, `GraphCast_small` model files, 2-day demo data, and the 10-year ERA5 dataset (with automatic skip on reruns and final verification), run:**
+>
+> ```bash
+> python scripts/download_all_offline.py
+> ```
+>
+> **Wait for `[PASS] ALL DOWNLOADS COMPLETE`, then transfer the repository folder to the HPC and follow [`download_specs.md`](download_specs.md).**
+
+---
+
 This repository contains the ERA5 reanalysis ingestion pipeline, GRIB-to-GraphCast schema validation bridge, and a low-resolution GraphCast inference proof-of-concept (PoC).
 
 ## Project Structure
@@ -11,10 +25,13 @@ datasets/                          # Immutable raw ERA5 GRIB output directory
 outputs/                           # PoC predictions, bridged NetCDFs, and plots
 scripts/
   ingest_era5.py                   # Hourly ERA5 CDS downloader (2017-2026)
+  download_all_offline.py          # One-shot offline HPC bundle downloader & verifier
   test_ingest.py                   # Unit tests and optional live CDS smoke test
   inspect_grib_schema.py           # GRIB-to-GraphCast schema bridge & validator
   run_graphcast_poc.py             # GraphCast_small (1.0 deg) inference PoC
   test_graphcast_bridge.py         # Offline smoke tests for schema bridge
+GRAPHCAST_POC.ipynb                # Colab / VS Code notebook for GraphCast_small PoC
+download_specs.md                  # Concise offline HPC download & transfer specs
 ingest_intructions.md              # Detailed CDS setup, ingestion, and HPC batch guide
 graphcast_infer_instructions.md    # GraphCast PoC, schema bridge, and Zarr prep guide
 requirements.txt                   # Python dependencies for ingestion, GRIB, and tests
@@ -84,11 +101,27 @@ Do not run the full multi-year global download interactively on an HPC login nod
      --out-nc outputs/bridged_sample_1deg.nc
    ```
 
-2. **Run the `GraphCast_small` PoC (Colab T4 GPU or Linux/WSL2):**
+2. **Run the `GraphCast_small` PoC (Colab T4 GPU, Linux/WSL2, or offline HPC):**
 
    ```bash
    python scripts/run_graphcast_poc.py --steps 4
    ```
+
+   To reuse pre-downloaded GRIBs without contacting CDS:
+
+   ```bash
+   python scripts/run_graphcast_poc.py --single-grib <path_to_single.grib> --press-grib <path_to_pressure.grib> --steps 4
+   ```
+
+## Offline / Air-Gapped HPC Bundle
+
+If the target HPC has no outbound internet access, see [download_specs.md](download_specs.md) and run the one-shot bundle script on an internet-connected machine:
+
+```bash
+python scripts/download_all_offline.py
+```
+
+This downloads the Python wheelhouse (`wheelhouse/`), `GraphCast_small` weights/stats (`outputs/gc_cache/`), 2-day demo GRIBs (`outputs/gc_cache/era5_2day/`), and the 2017–2026 ERA5 archive (`datasets/`), skipping any already-downloaded files and printing `[PASS] ALL DOWNLOADS COMPLETE` when verified.
 
 See [graphcast_infer_instructions.md](graphcast_infer_instructions.md) for full details, Zarr merge planning, and NOAA reference notes.
 

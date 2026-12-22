@@ -53,7 +53,7 @@ This guide covers running the **2-day ERA5 download + `GraphCast_small` inferenc
    !python scripts/run_graphcast_poc.py --year 2024 --month 01 --day1 01 --day2 02 --steps 4
    ```
 
-   *(To test without CDS credentials using DeepMind's sample NetCDF, pass `--sample-only`: `python scripts/run_graphcast_poc.py --sample-only --steps 4`.)*
+   *(To test without CDS credentials using DeepMind's sample NetCDF, pass `--sample-only`: `python scripts/run_graphcast_poc.py --sample-only --steps 4`. To pass pre-downloaded GRIBs directly without contacting CDS, use `--single-grib` and `--press-grib`. For air-gapped HPC setups, see [download_specs.md](download_specs.md) and `scripts/download_all_offline.py`.)*
 
 5. **Cell 4 — Display the 3-panel verification plot (`Predicted` vs. `ERA5 Truth` vs. `Error`):**
 

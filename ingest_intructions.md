@@ -65,6 +65,8 @@ Optional live smoke test (small India-region bounding box, one day, requires wor
 pytest -q -m live
 ```
 
+> **Air-gapped / Offline HPC:** If your HPC cluster has no outbound internet access, see [download_specs.md](download_specs.md) and run `python scripts/download_all_offline.py` on an internet-connected machine first, then transfer the populated repository to the HPC.
+
 ## Running on HPC
 
 Do **not** run the full 2017–2026 ingestion on a login node. Submit it as a batch job (for example, Slurm). From the repository root, create a job script such as `era5_ingest.slurm`:
