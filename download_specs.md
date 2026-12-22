@@ -21,12 +21,11 @@
 ### Step B — Transfer & Run on Offline HPC
 1. Copy the entire `AIWP_test/` directory (which now contains `wheelhouse/`, `outputs/gc_cache/`, and `datasets/`) to the HPC.
 
-2. Load system modules if needed (e.g., `eccodes`, `cuda`), then install offline from `wheelhouse/`:
+2. Load system modules if needed (e.g., `eccodes`, `cuda`), then install offline from `wheelhouse/` (`--no-deps` avoids GitHub URL lookups for `gdm-xarray-jax` since all dependencies are already in `wheelhouse/`):
    ```bash
    python -m venv .venv
    source .venv/bin/activate
-   python -m pip install --no-index --find-links=wheelhouse -r requirements.txt
-   python -m pip install --no-index --find-links=wheelhouse gcsfs dm-haiku "jax[cuda12]" weathernext
+   python -m pip install --no-index --no-deps wheelhouse/*.whl
    ```
    
 3. Verify offline:

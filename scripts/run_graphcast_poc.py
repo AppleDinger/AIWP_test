@@ -16,7 +16,10 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import functools
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import haiku as hk
 import jax
@@ -137,14 +140,16 @@ def download_2day_era5(
 
 
 def _load_gcs_assets(cache_dir: Path):
-    import gcsfs
-
-    fs = gcsfs.GCSFileSystem(token="anon")
     cache_dir.mkdir(parents=True, exist_ok=True)
+    fs = None
 
     def fetch(remote_subpath: str) -> Path:
+        nonlocal fs
         local = cache_dir / Path(remote_subpath).name
-        if not local.exists():
+        if not (local.exists() and local.stat().st_size > 0):
+            if fs is None:
+                import gcsfs
+                fs = gcsfs.GCSFileSystem(token="anon")
             print(f"[GCS] Fetching {remote_subpath} -> {local}")
             fs.get(f"{GCS_BUCKET}/{remote_subpath}", str(local))
         return local
