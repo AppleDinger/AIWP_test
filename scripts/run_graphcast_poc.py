@@ -75,17 +75,22 @@ def download_2day_era5(
     month: str = "01",
     day1: str = "01",
     day2: str = "02",
+    single_grib: Path | None = None,
+    press_grib: Path | None = None,
 ) -> tuple[Path, Path]:
-    """Download 2 global days of 1.0-deg hourly ERA5 from CDS for Colab PoC."""
-    import cdsapi
-
+    """Download 2 global days of 1.0-deg hourly ERA5 from CDS (or reuse cached GRIBs)."""
     era5_dir.mkdir(parents=True, exist_ok=True)
-    single_path = era5_dir / f"era5_single_{year}_{month}_{day1}_{day2}.grib"
-    press_path = era5_dir / f"era5_pressure_{year}_{month}_{day1}_{day2}.grib"
+    single_path = single_grib or (era5_dir / f"era5_single_{year}_{month}_{day1}_{day2}.grib")
+    press_path = press_grib or (era5_dir / f"era5_pressure_{year}_{month}_{day1}_{day2}.grib")
 
-    client = cdsapi.Client()
+    need_single = not (single_path.exists() and single_path.stat().st_size > 0)
+    need_press = not (press_path.exists() and press_path.stat().st_size > 0)
+    client = None
+    if need_single or need_press:
+        import cdsapi
+        client = cdsapi.Client()
 
-    if not (single_path.exists() and single_path.stat().st_size > 0):
+    if need_single:
         part = single_path.with_suffix(".grib.part")
         print(f"[CDS] Downloading 2-day global single-level (1.0 deg) -> {single_path.name}")
         client.retrieve(
@@ -106,7 +111,7 @@ def download_2day_era5(
     else:
         print(f"[skip] {single_path}")
 
-    if not (press_path.exists() and press_path.stat().st_size > 0):
+    if need_press:
         part = press_path.with_suffix(".grib.part")
         print(f"[CDS] Downloading 2-day global pressure-level (1.0 deg) -> {press_path.name}")
         client.retrieve(
@@ -199,6 +204,8 @@ def run_poc(
     day1: str = "01",
     day2: str = "02",
     eval_steps: int = 4,
+    single_grib: Path | None = None,
+    press_grib: Path | None = None,
 ) -> Path:
     ckpt_path, diffs_path, mean_path, std_path, sample_path = _load_gcs_assets(cache_dir)
 
@@ -215,7 +222,13 @@ def run_poc(
 
     if download_2day:
         single_grib, press_grib = download_2day_era5(
-            cache_dir / "era5_2day", year=year, month=month, day1=day1, day2=day2
+            cache_dir / "era5_2day",
+            year=year,
+            month=month,
+            day1=day1,
+            day2=day2,
+            single_grib=single_grib,
+            press_grib=press_grib,
         )
         ds_s = bridge.open_grib_no_idx(single_grib)
         ds_p = bridge.open_grib_no_idx(press_grib)
@@ -312,6 +325,8 @@ def main() -> int:
     parser.add_argument("--day1", type=str, default="01")
     parser.add_argument("--day2", type=str, default="02")
     parser.add_argument("--steps", type=int, default=4, help="6h rollout steps (default: 4 = 24h)")
+    parser.add_argument("--single-grib", type=Path, default=None, help="Optional pre-downloaded 2-day single-level GRIB")
+    parser.add_argument("--press-grib", type=Path, default=None, help="Optional pre-downloaded 2-day pressure-level GRIB")
     args = parser.parse_args()
 
     run_poc(
@@ -323,6 +338,8 @@ def main() -> int:
         day1=args.day1,
         day2=args.day2,
         eval_steps=args.steps,
+        single_grib=args.single_grib,
+        press_grib=args.press_grib,
     )
     return 0
 
