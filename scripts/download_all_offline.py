@@ -14,6 +14,8 @@ At the end, a verification check confirms all expected files exist and are non-e
 from __future__ import annotations
 
 import argparse
+import getpass
+import os
 import shutil
 import subprocess
 import sys
@@ -136,6 +138,48 @@ def _ensure_cdsapi() -> None:
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", "cdsapi>=0.7.0"], check=True)
 
 
+def _read_dotenv_key(env_path: Path, var_name: str = "CDSAPI_KEY") -> str | None:
+    if not env_path.exists():
+        return None
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        if k.strip() == var_name:
+            return v.strip().strip("'\"").strip() or None
+    return None
+
+
+def _ensure_cds_credentials() -> None:
+    cdsapirc_path = Path.home() / ".cdsapirc"
+    url = os.environ.get("CDSAPI_URL", "").strip() or "https://cds.climate.copernicus.eu/api"
+
+    if os.environ.get("CDSAPI_KEY", "").strip():
+        return
+    if _is_nonempty(cdsapirc_path):
+        return
+
+    key = _read_dotenv_key(ROOT_DIR / ".env")
+    if not key:
+        key = getpass.getpass(
+            "Enter your CDS API key (from https://cds.climate.copernicus.eu/profile): "
+        ).strip()
+    if not key:
+        raise RuntimeError("Missing CDSAPI_KEY. Set CDSAPI_KEY in .env / ~/.cdsapirc or enter it when prompted.")
+    if len(key) != 36 or ":" in key:
+        raise ValueError(f"Invalid CDS API key (length={len(key)}, expected 36-char UUID without ':').")
+
+    cdsapirc_path.write_text(f"url: {url}\nkey: {key}\n", encoding="utf-8")
+    try:
+        os.chmod(cdsapirc_path, 0o600)
+    except OSError:
+        pass
+    os.environ["CDSAPI_URL"] = url
+    os.environ["CDSAPI_KEY"] = key
+    print(f"[setup] Configured {cdsapirc_path}")
+
+
 def download_demo_2day(
     cache_dir: Path,
     year: str = "2024",
@@ -155,6 +199,7 @@ def download_demo_2day(
     client = None
     if (need_single or need_press) and not dry_run:
         _ensure_cdsapi()
+        _ensure_cds_credentials()
         import cdsapi
         client = cdsapi.Client()
 
@@ -296,6 +341,7 @@ def main() -> int:
                 print(f"[dry-run] ingest_era5_yearly({args.start_year}..{args.end_year}) -> datasets/single_levels & datasets/pressure_levels")
         else:
             _ensure_cdsapi()
+            _ensure_cds_credentials()
             from ingest_era5 import ingest_era5_yearly
             ingest_era5_yearly(start_year=args.start_year, end_year=args.end_year, dry_run=False)
     else:

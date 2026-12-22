@@ -4,6 +4,7 @@
 
 ### Step A — Download Everything (on an internet-connected Linux machine matching HPC Python/CUDA)
 1. Configure CDS credentials (`~/.cdsapirc` with `url: https://cds.climate.copernicus.eu/api` and `key: <YOUR_CDS_API_KEY>`) and accept the CDS Terms of Use for `reanalysis-era5-single-levels` and `reanalysis-era5-pressure-levels`.
+
 2. Clone the repo and run the all-in-one downloader (skips any already-downloaded files on reruns, and verifies everything at the end):
    ```bash
    git clone -b HPC_ready https://github.com/AppleDinger/AIWP_test.git
@@ -11,6 +12,7 @@
    python scripts/download_all_offline.py
    ```
    *(Optional flags: `--jax-target jax[cpu]` for CPU-only nodes; `--skip-10yr` to skip the 10-year archive.)*
+
 3. Wait until it prints:
    ```text
    [PASS] ALL DOWNLOADS COMPLETE
@@ -18,6 +20,7 @@
 
 ### Step B — Transfer & Run on Offline HPC
 1. Copy the entire `AIWP_test/` directory (which now contains `wheelhouse/`, `outputs/gc_cache/`, and `datasets/`) to the HPC.
+
 2. Load system modules if needed (e.g., `eccodes`, `cuda`), then install offline from `wheelhouse/`:
    ```bash
    python -m venv .venv
@@ -25,6 +28,7 @@
    python -m pip install --no-index --find-links=wheelhouse -r requirements.txt
    python -m pip install --no-index --find-links=wheelhouse gcsfs dm-haiku "jax[cuda12]" weathernext
    ```
+   
 3. Verify offline:
    ```bash
    pytest -q -m "not live"
