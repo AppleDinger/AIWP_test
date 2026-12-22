@@ -24,13 +24,22 @@ import matplotlib.pyplot as plt
 import numpy as np
 import xarray as xr
 
-from graphcast import autoregressive
-from graphcast import casting
-from graphcast import checkpoint
-from graphcast import data_utils
-from graphcast import graphcast
-from graphcast import normalization
-from graphcast import rollout
+try:
+    from weathernext.utils import autoregressive
+    from weathernext.utils import casting
+    from weathernext.utils import checkpoint
+    from weathernext.utils import data_utils
+    from weathernext.utils import normalization
+    from weathernext.utils import rollout
+    from weathernext.weathernext1_graph import graphcast
+except ImportError:
+    from graphcast import autoregressive
+    from graphcast import casting
+    from graphcast import checkpoint
+    from graphcast import data_utils
+    from graphcast import graphcast
+    from graphcast import normalization
+    from graphcast import rollout
 
 import inspect_grib_schema as bridge
 
