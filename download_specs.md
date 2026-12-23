@@ -1,67 +1,66 @@
-# Offline HPC Download Specification (`AIWP_test`)
+# Offline HPC Download & Transfer Specification (`AIWP_test`)
 
-## 1. Instructions
+Workflow: **Stage 1** runs on an internet-connected **Institute PC** (ideally Linux matching the HPC's Python & CUDA versions) to download all wheels, models, and ERA5 data into the repo folder. **Stage 2** transfers the populated `AIWP_test/` folder to the **air-gapped HPC**.
 
-### Step A — Download Setup Bundle & Models First (on an internet-connected Linux machine matching HPC Python/CUDA)
-1. Configure CDS credentials (`~/.cdsapirc` or `.env` with `CDSAPI_KEY=<key>`, or enter at the prompt) and accept the CDS Terms of Use for `reanalysis-era5-single-levels` and `reanalysis-era5-pressure-levels`.
+---
 
-2. Clone the repo and download the Python wheels, GraphCast model(s), normalization stats, and 2-day demo dataset:
+## Stage 1 — Download on Institute PC (Internet-Connected)
+
+1. **Clone & prepare credentials:**
+   - Configure CDS API key via `~/.cdsapirc` or `.env` (`CDSAPI_KEY=<36-char-key>`), or enter it in the GUI popup when prompted.
+   - Accept CDS Terms of Use for `reanalysis-era5-single-levels` and `reanalysis-era5-pressure-levels`.
    ```bash
    git clone -b HPC_ready https://github.com/AppleDinger/AIWP_test.git
    cd AIWP_test
+   ```
+
+2. **Download Python wheelhouse, GraphCast model(s), stats & 2-day demo:**
+   ```bash
    python scripts/download_setup_bundle.py
    ```
-   - Prompts you to select GraphCast model(s) (`0` downloads **all** available models; `1,2,...` picks specific models).
-   - Skips existing files on reruns and prints `[PASS] ALL SETUP DOWNLOADS COMPLETE`.
-   - *(Optional: `--jax-target jax[cpu]` for CPU-only nodes.)*
+   - Opens a GUI to select GraphCast model(s) (`0` = **ALL**, or pick specific models) and JAX target (`jax[cuda12]` or `jax[cpu]`).
+   - Skips existing files on reruns and reports `[PASS] ALL SETUP DOWNLOADS COMPLETE`.
 
-### Step B — Download Multi-Year ERA5 Archive Year-by-Year (Single + Pressure Levels)
-Run the interactive year-by-year downloader (loops after each year; enter `0` to stop):
-```bash
-python scripts/download_era5_yearly.py
-```
-- Enter a year (e.g., `2024`) to download that year's single-level + 12 monthly pressure-level GRIBs into `datasets/`, skipping any existing files.
-- Enter `0` when done to verify downloaded years and exit.
+3. **Download ERA5 archive year-by-year (Single + Pressure levels):**
+   ```bash
+   python scripts/download_era5_yearly.py
+   ```
+   - Opens a GUI loop to select each year (`2017–2026`); click **Done (0)** when finished.
 
-### Step C — Transfer & Run on Offline HPC
-1. Copy the entire `AIWP_test/` directory (which now contains `wheelhouse/`, `outputs/gc_cache/`, and `datasets/`) to the HPC.
+*(All scripts auto-fallback to terminal prompts if no display is available, or pass `--no-gui`.)*
 
-2. Load system modules if needed (e.g., `eccodes`, `cuda`), then install offline from `wheelhouse/` (`--no-deps` avoids GitHub URL lookups for `gdm-xarray-jax` since all dependencies are already in `wheelhouse/`):
+---
+
+## Stage 2 — Transfer & Run on Air-Gapped HPC
+
+1. **Transfer** the entire `AIWP_test/` directory (containing `wheelhouse/`, `outputs/gc_cache/`, and `datasets/`) to the HPC.
+2. **Install offline** from `wheelhouse/` (load HPC modules like `eccodes` / `cuda` first if needed; `--no-deps` prevents GitHub URL lookups for `gdm-xarray-jax` since all dependencies are already in `wheelhouse/`):
    ```bash
    python -m venv .venv
    source .venv/bin/activate
    python -m pip install --no-index --no-deps wheelhouse/*.whl
    ```
-   
-3. Verify offline:
+3. **Verify offline:**
    ```bash
    pytest -q -m "not live"
    python scripts/run_graphcast_poc.py --year 2024 --month 01 --day1 01 --day2 02 --steps 4
    ```
+4. **Run multi-day / multi-year Evaluation Study (`ddmmyy-ddmmyy`):**
+   ```bash
+   python scripts/run_eval_study.py
+   ```
+   - Auto-detects available GPUs and opens a GUI (or terminal prompts on headless nodes) for date range, model (`operational` 0.25° for H100 or `small` 1.0°), forecast horizon `x` days (default `10`), GPU batch size, and multi-GPU/Slurm parallelism.
+   - Outputs CSV, JSON summary, static PNG, and offline interactive HTML (`outputs/eval_study_*_interactive.html`).
 
 ---
 
-## 2. Files Downloaded
+## Files Downloaded into `AIWP_test/`
 
-### Python Wheelhouse (`wheelhouse/*.whl`)
-- `requirements.txt`: `numpy`, `xarray`, `cfgrib`, `eccodes`, `netCDF4`, `matplotlib`, `cdsapi`, `pytest`
-- ML / GraphCast stack: `gcsfs`, `dm-haiku`, `jax[cuda12]` (or `jax[cpu]`), `weathernext` (`git+https://github.com/google-deepmind/graphcast.git`), `gdm-xarray-jax`
-
-### GraphCast Models, Stats & Template (`outputs/gc_cache/`, from `gs://dm_graphcast`)
-- Models (selectable via prompt; `0` = all):
-  - `GraphCast_small - ERA5 1979-2015 - resolution 1.0 - pressure levels 13 - mesh 2to5 - precipitation input and output.npz`
-  - `GraphCast - ERA5 1979-2017 - resolution 0.25 - pressure levels 37 - mesh 2to6 - precipitation input and output.npz`
-  - `GraphCast_operational - ERA5-HRES 1979-2021 - resolution 0.25 - pressure levels 13 - mesh 2to6 - precipitation output only.npz`
-- Stats & sample template (always downloaded):
-  - `diffs_stddev_by_level.nc`
-  - `mean_by_level.nc`
-  - `stddev_by_level.nc`
-  - `source-era5_date-2022-01-01_res-1.0_levels-13_steps-01.nc`
-
-### 2-Day `1.0°` ERA5 Demo Dataset (`outputs/gc_cache/era5_2day/`, from CDS)
-- `era5_single_2024_01_01_02.grib` (`10u`, `10v`, `2t`, `msl`, `tp`, hourly)
-- `era5_pressure_2024_01_01_02.grib` (`z`, `q`, `t`, `u`, `v`, `w`, 13 levels `50..1000` hPa, hourly)
-
-### 10-Year ERA5 Tuning Dataset (`datasets/`, `2017–2026`, from CDS)
-- `datasets/single_levels/era5_single_<YEAR>.grib` (`2017`–`2026`, 10 files: `10u`, `10v`, `2d`, `2t`, `msl`, `sst`, `sp`, `tp`, hourly)
-- `datasets/pressure_levels/<YEAR>/era5_pressure_<YEAR>_<MM>.grib` (`2017`–`2026`, `01`–`12`, 120 files: `z`, `q`, `t`, `u`, `v`, `w`, 13 levels `50..1000` hPa, hourly)
+- **`wheelhouse/*.whl`**: `requirements.txt` (`numpy`, `xarray`, `cfgrib`, `eccodes`, `netCDF4`, `matplotlib`, `cdsapi`, `pytest`) + `gcsfs`, `dm-haiku`, `jax[cuda12]`/`jax[cpu]`, `weathernext`, `gdm-xarray-jax`
+- **`outputs/gc_cache/` (from `gs://dm_graphcast`)**:
+  - Selected `.npz` model(s): `GraphCast_small` (1.0°, 13 levels), `GraphCast` (0.25°, 37 levels), `GraphCast_operational` (0.25°, 13 levels)
+  - Stats & template: `diffs_stddev_by_level.nc`, `mean_by_level.nc`, `stddev_by_level.nc`, `source-era5_date-2022-01-01_res-1.0_levels-13_steps-01.nc`
+- **`outputs/gc_cache/era5_2day/` (from CDS)**: `era5_single_2024_01_01_02.grib`, `era5_pressure_2024_01_01_02.grib`
+- **`datasets/` (from CDS, `2017–2026`)**:
+  - `datasets/single_levels/era5_single_<YEAR>.grib` (`10u`, `10v`, `2d`, `2t`, `msl`, `sst`, `sp`, `tp`, hourly)
+  - `datasets/pressure_levels/<YEAR>/era5_pressure_<YEAR>_<MM>.grib` (`z`, `q`, `t`, `u`, `v`, `w`, 13 levels `50..1000` hPa, hourly)

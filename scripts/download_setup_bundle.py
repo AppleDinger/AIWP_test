@@ -20,6 +20,7 @@ from download_common import (
     ensure_cds_credentials,
     ensure_cdsapi,
     gcs_url,
+    gui_available,
     is_nonempty,
     list_available_models,
 )
@@ -82,6 +83,81 @@ def download_wheelhouse(
 
     if not dry_run:
         marker.write_text("ok\n", encoding="utf-8")
+
+
+def _select_setup_gui(available: list[tuple[str, int | None]], default_jax: str) -> tuple[list[str], str]:
+    import tkinter as tk
+    from tkinter import messagebox, ttk
+
+    root = tk.Tk()
+    root.title("GraphCast Setup Bundle Downloader")
+    root.resizable(False, False)
+    frm = ttk.Frame(root, padding=16)
+    frm.grid(sticky="nsew")
+
+    ttk.Label(frm, text="Select GraphCast Model(s) to Download:", font=("Segoe UI", 10, "bold")).grid(
+        row=0, column=0, sticky="w", pady=(0, 6)
+    )
+
+    all_var = tk.BooleanVar(value=True)
+    item_vars: list[tk.BooleanVar] = []
+
+    def _toggle_all() -> None:
+        state = all_var.get()
+        for v in item_vars:
+            v.set(state)
+
+    def _sync_all() -> None:
+        all_var.set(all(v.get() for v in item_vars))
+
+    ttk.Checkbutton(frm, text="0) ALL available models", variable=all_var, command=_toggle_all).grid(
+        row=1, column=0, sticky="w", pady=2
+    )
+    for idx, (subpath, size_bytes) in enumerate(available, start=1):
+        name = Path(subpath).name
+        size_str = f" ({size_bytes / (1024 ** 2):.1f} MB)" if size_bytes else ""
+        v = tk.BooleanVar(value=True)
+        item_vars.append(v)
+        ttk.Checkbutton(frm, text=f"{idx}) {name}{size_str}", variable=v, command=_sync_all).grid(
+            row=idx + 1, column=0, sticky="w", padx=(16, 0), pady=2
+        )
+
+    jax_row = len(available) + 2
+    ttk.Label(frm, text="JAX Target (for offline HPC wheelhouse):", font=("Segoe UI", 10, "bold")).grid(
+        row=jax_row, column=0, sticky="w", pady=(12, 4)
+    )
+    jax_var = tk.StringVar(value=default_jax)
+    ttk.Combobox(frm, textvariable=jax_var, values=["jax[cuda12]", "jax[cpu]"], state="readonly", width=24).grid(
+        row=jax_row + 1, column=0, sticky="w"
+    )
+
+    result: dict = {"ok": False}
+
+    def _start() -> None:
+        if all_var.get():
+            chosen = [s for s, _ in available]
+        else:
+            chosen = [s for (s, _), v in zip(available, item_vars) if v.get()]
+        if not chosen:
+            messagebox.showwarning("No Model Selected", "Please select at least one model (or ALL).", parent=root)
+            return
+        result["ok"] = True
+        result["models"] = chosen
+        result["jax"] = jax_var.get()
+        root.destroy()
+
+    def _cancel() -> None:
+        root.destroy()
+
+    btns = ttk.Frame(frm)
+    btns.grid(row=jax_row + 2, column=0, sticky="e", pady=(14, 0))
+    ttk.Button(btns, text="Cancel", command=_cancel).grid(row=0, column=0, padx=(0, 8))
+    ttk.Button(btns, text="Start Download", command=_start).grid(row=0, column=1)
+
+    root.mainloop()
+    if not result["ok"]:
+        raise SystemExit("Setup cancelled by user.")
+    return result["models"], result["jax"]
 
 
 def select_models(models_arg: str | None) -> list[str]:
@@ -226,11 +302,19 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
+    jax_target = args.jax_target
+    if args.models is None and gui_available():
+        available = list_available_models()
+        selected_models, jax_target = _select_setup_gui(available, jax_target)
+    else:
+        selected_models = None
+
     print("=== 1/4 Building offline Python wheelhouse ===")
-    download_wheelhouse(args.wheel_dir, jax_target=args.jax_target, force=args.force_wheels, dry_run=args.dry_run)
+    download_wheelhouse(args.wheel_dir, jax_target=jax_target, force=args.force_wheels, dry_run=args.dry_run)
 
     print("\n=== 2/4 Downloading GraphCast model(s) & normalization stats (GCS) ===")
-    selected_models = select_models(args.models)
+    if selected_models is None:
+        selected_models = select_models(args.models)
     for subpath in selected_models + GCS_STATS_AND_SAMPLE:
         download_url(gcs_url(subpath), args.cache_dir / Path(subpath).name, dry_run=args.dry_run)
 
@@ -242,7 +326,17 @@ def main() -> int:
         return 0
 
     print("\n=== 4/4 Verifying setup downloads ===")
-    return 0 if verify_setup(args.wheel_dir, args.cache_dir, selected_models, demo_files) else 1
+    ok = verify_setup(args.wheel_dir, args.cache_dir, selected_models, demo_files)
+    if gui_available():
+        import tkinter as tk
+        from tkinter import messagebox
+        r = tk.Tk(); r.withdraw()
+        if ok:
+            messagebox.showinfo("Setup Complete", "ALL SETUP DOWNLOADS COMPLETE!\nReady to transfer to HPC.", parent=r)
+        else:
+            messagebox.showerror("Setup Incomplete", "Some setup files are missing. Check terminal output.", parent=r)
+        r.destroy()
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

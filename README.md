@@ -2,21 +2,23 @@
 
 ## **NOTE for Downloader (Offline HPC Setup — Read First)**
 
-> **IMPORTANT: IF PREPARING THIS REPO FOR AN OFFLINE / AIR-GAPPED HPC, PLEASE READ [`download_specs.md`](download_specs.md) FIRST.**
+> **IMPORTANT: INSTITUTE PC -> OFFLINE HPC WORKFLOW — READ [`download_specs.md`](download_specs.md) FIRST.**
 >
-> **1. Download Python wheels, GraphCast model(s) (`0` = all), stats, and the 2-day demo dataset first (so they can be transferred to the HPC right away):**
+> **On the internet-connected Institute PC (all prompts open in a simple GUI, with terminal fallback):**
+>
+> **1. Download Python wheels, GraphCast model(s) (`0` = all), stats, and the 2-day demo dataset first:**
 >
 > ```bash
 > python scripts/download_setup_bundle.py
 > ```
 >
-> **2. Download the multi-year ERA5 archive (single + pressure levels) year-by-year (enter a year in the prompt loop, or `0` to stop):**
+> **2. Download the multi-year ERA5 archive (single + pressure levels) year-by-year:**
 >
 > ```bash
 > python scripts/download_era5_yearly.py
 > ```
 >
-> **Transfer the repository folder to the HPC and follow [`download_specs.md`](download_specs.md) for offline installation and verification.**
+> **3. Transfer the populated `AIWP_test/` folder to the air-gapped HPC, install offline from `wheelhouse/`, and run the evaluation study (`python scripts/run_eval_study.py`). See [`download_specs.md`](download_specs.md).**
 
 ---
 
@@ -30,11 +32,15 @@ configs/
 datasets/                          # Immutable raw ERA5 GRIB output directory
 outputs/                           # PoC predictions, bridged NetCDFs, and plots
 scripts/
+  download_common.py               # Shared GUI/terminal, GCS, and CDS credential helpers
+  download_setup_bundle.py         # Stage 1: Wheelhouse, GraphCast models, stats & 2-day demo
+  download_era5_yearly.py          # Stage 1: Interactive year-by-year ERA5 downloader
+  download_all_offline.py          # Legacy single-shot offline bundle downloader
   ingest_era5.py                   # Hourly ERA5 CDS downloader (2017-2026)
-  download_all_offline.py          # One-shot offline HPC bundle downloader & verifier
   test_ingest.py                   # Unit tests and optional live CDS smoke test
   inspect_grib_schema.py           # GRIB-to-GraphCast schema bridge & validator
-  run_graphcast_poc.py             # GraphCast_small (1.0 deg) inference PoC
+  run_graphcast_poc.py             # GraphCast_small (1.0 deg) single-case inference PoC
+  run_eval_study.py                # Stage 2: ddmmyy-ddmmyy parallel Prediction vs Truth study
   test_graphcast_bridge.py         # Offline smoke tests for schema bridge
 GRAPHCAST_POC.ipynb                # Colab / VS Code notebook for GraphCast_small PoC
 download_specs.md                  # Concise offline HPC download & transfer specs

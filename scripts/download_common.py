@@ -88,6 +88,20 @@ def _read_dotenv_key(env_path: Path, var_name: str = "CDSAPI_KEY") -> str | None
     return None
 
 
+def gui_available() -> bool:
+    """Return True if Tkinter can open a display window."""
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        return False
+    try:
+        import tkinter as tk
+        r = tk.Tk()
+        r.withdraw()
+        r.destroy()
+        return True
+    except Exception:
+        return False
+
+
 def ensure_cds_credentials() -> None:
     cdsapirc_path = Path.home() / ".cdsapirc"
     url = os.environ.get("CDSAPI_URL", "").strip() or "https://cds.climate.copernicus.eu/api"
@@ -98,6 +112,21 @@ def ensure_cds_credentials() -> None:
         return
 
     key = _read_dotenv_key(ROOT_DIR / ".env")
+    if not key and gui_available():
+        import tkinter as tk
+        from tkinter import simpledialog
+        root = tk.Tk()
+        root.withdraw()
+        key = (
+            simpledialog.askstring(
+                "CDS API Key",
+                "Enter your 36-character CDS API key\n(from https://cds.climate.copernicus.eu/profile):",
+                show="*",
+                parent=root,
+            )
+            or ""
+        ).strip()
+        root.destroy()
     if not key:
         key = getpass.getpass(
             "Enter your CDS API key (from https://cds.climate.copernicus.eu/profile): "
