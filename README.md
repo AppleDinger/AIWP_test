@@ -4,13 +4,19 @@
 
 > **IMPORTANT: IF PREPARING THIS REPO FOR AN OFFLINE / AIR-GAPPED HPC, PLEASE READ [`download_specs.md`](download_specs.md) FIRST.**
 >
-> **To automatically download all required Python wheels, `GraphCast_small` model files, 2-day demo data, and the 10-year ERA5 dataset (with automatic skip on reruns and final verification), run:**
+> **1. Download Python wheels, GraphCast model(s) (`0` = all), stats, and the 2-day demo dataset first (so they can be transferred to the HPC right away):**
 >
 > ```bash
-> python scripts/download_all_offline.py
+> python scripts/download_setup_bundle.py
 > ```
 >
-> **Wait for `[PASS] ALL DOWNLOADS COMPLETE`, then transfer the repository folder to the HPC and follow [`download_specs.md`](download_specs.md).**
+> **2. Download the multi-year ERA5 archive (single + pressure levels) year-by-year (enter a year in the prompt loop, or `0` to stop):**
+>
+> ```bash
+> python scripts/download_era5_yearly.py
+> ```
+>
+> **Transfer the repository folder to the HPC and follow [`download_specs.md`](download_specs.md) for offline installation and verification.**
 
 ---
 

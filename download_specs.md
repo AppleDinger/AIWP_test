@@ -2,23 +2,28 @@
 
 ## 1. Instructions
 
-### Step A — Download Everything (on an internet-connected Linux machine matching HPC Python/CUDA)
-1. Configure CDS credentials (`~/.cdsapirc` with `url: https://cds.climate.copernicus.eu/api` and `key: <YOUR_CDS_API_KEY>`) and accept the CDS Terms of Use for `reanalysis-era5-single-levels` and `reanalysis-era5-pressure-levels`.
+### Step A — Download Setup Bundle & Models First (on an internet-connected Linux machine matching HPC Python/CUDA)
+1. Configure CDS credentials (`~/.cdsapirc` or `.env` with `CDSAPI_KEY=<key>`, or enter at the prompt) and accept the CDS Terms of Use for `reanalysis-era5-single-levels` and `reanalysis-era5-pressure-levels`.
 
-2. Clone the repo and run the all-in-one downloader (skips any already-downloaded files on reruns, and verifies everything at the end):
+2. Clone the repo and download the Python wheels, GraphCast model(s), normalization stats, and 2-day demo dataset:
    ```bash
    git clone -b HPC_ready https://github.com/AppleDinger/AIWP_test.git
    cd AIWP_test
-   python scripts/download_all_offline.py
+   python scripts/download_setup_bundle.py
    ```
-   *(Optional flags: `--jax-target jax[cpu]` for CPU-only nodes; `--skip-10yr` to skip the 10-year archive.)*
+   - Prompts you to select GraphCast model(s) (`0` downloads **all** available models; `1,2,...` picks specific models).
+   - Skips existing files on reruns and prints `[PASS] ALL SETUP DOWNLOADS COMPLETE`.
+   - *(Optional: `--jax-target jax[cpu]` for CPU-only nodes.)*
 
-3. Wait until it prints:
-   ```text
-   [PASS] ALL DOWNLOADS COMPLETE
-   ```
+### Step B — Download Multi-Year ERA5 Archive Year-by-Year (Single + Pressure Levels)
+Run the interactive year-by-year downloader (loops after each year; enter `0` to stop):
+```bash
+python scripts/download_era5_yearly.py
+```
+- Enter a year (e.g., `2024`) to download that year's single-level + 12 monthly pressure-level GRIBs into `datasets/`, skipping any existing files.
+- Enter `0` when done to verify downloaded years and exit.
 
-### Step B — Transfer & Run on Offline HPC
+### Step C — Transfer & Run on Offline HPC
 1. Copy the entire `AIWP_test/` directory (which now contains `wheelhouse/`, `outputs/gc_cache/`, and `datasets/`) to the HPC.
 
 2. Load system modules if needed (e.g., `eccodes`, `cuda`), then install offline from `wheelhouse/` (`--no-deps` avoids GitHub URL lookups for `gdm-xarray-jax` since all dependencies are already in `wheelhouse/`):
@@ -42,12 +47,16 @@
 - `requirements.txt`: `numpy`, `xarray`, `cfgrib`, `eccodes`, `netCDF4`, `matplotlib`, `cdsapi`, `pytest`
 - ML / GraphCast stack: `gcsfs`, `dm-haiku`, `jax[cuda12]` (or `jax[cpu]`), `weathernext` (`git+https://github.com/google-deepmind/graphcast.git`), `gdm-xarray-jax`
 
-### GraphCast_small Model & Stats (`outputs/gc_cache/`, from `gs://dm_graphcast`)
-- `GraphCast_small - ERA5 1979-2015 - resolution 1.0 - pressure levels 13 - mesh 2to5 - precipitation input and output.npz`
-- `diffs_stddev_by_level.nc`
-- `mean_by_level.nc`
-- `stddev_by_level.nc`
-- `source-era5_date-2022-01-01_res-1.0_levels-13_steps-01.nc`
+### GraphCast Models, Stats & Template (`outputs/gc_cache/`, from `gs://dm_graphcast`)
+- Models (selectable via prompt; `0` = all):
+  - `GraphCast_small - ERA5 1979-2015 - resolution 1.0 - pressure levels 13 - mesh 2to5 - precipitation input and output.npz`
+  - `GraphCast - ERA5 1979-2017 - resolution 0.25 - pressure levels 37 - mesh 2to6 - precipitation input and output.npz`
+  - `GraphCast_operational - ERA5-HRES 1979-2021 - resolution 0.25 - pressure levels 13 - mesh 2to6 - precipitation output only.npz`
+- Stats & sample template (always downloaded):
+  - `diffs_stddev_by_level.nc`
+  - `mean_by_level.nc`
+  - `stddev_by_level.nc`
+  - `source-era5_date-2022-01-01_res-1.0_levels-13_steps-01.nc`
 
 ### 2-Day `1.0°` ERA5 Demo Dataset (`outputs/gc_cache/era5_2day/`, from CDS)
 - `era5_single_2024_01_01_02.grib` (`10u`, `10v`, `2t`, `msl`, `tp`, hourly)
