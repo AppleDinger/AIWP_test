@@ -1,10 +1,28 @@
 # Offline HPC Download & Transfer Specification (`AIWP_test`)
 
-Workflow: **Stage 1** runs on an internet-connected **Institute PC** (ideally Linux matching the HPC's Python & CUDA versions) to download all wheels, models, and ERA5 data into the repo folder. **Stage 2** transfers the populated `AIWP_test/` folder to the **air-gapped HPC**.
+Workflow: **Step 0** checks the HPC's OS, Python, and CUDA versions. **Stage 1** runs on your internet-connected **Windows 11 / Institute PC** to cross-download the Linux wheels, models, and ERA5 data into `AIWP_test/`. **Stage 2** transfers `AIWP_test/` to the **air-gapped HPC**.
 
 ---
 
-## Stage 1 — Download on Institute PC (Internet-Connected)
+## Step 0 — Check Versions on the HPC First
+
+Run these commands on an **HPC GPU node** (or login node + `sinfo` for GPU nodes) and note the outputs:
+
+```bash
+uname -s -m          # OS & Arch (e.g. Linux x86_64 or Linux aarch64)
+python3 --version    # Python version (e.g. Python 3.11.x — or check module avail python)
+nvidia-smi           # GPU count, model, and CUDA Version (top-right, e.g. CUDA Version: 12.4)
+module avail cuda eccodes 2>&1 || which grib_dump
+```
+
+Record these 3 values to select in the GUI dropdowns on your Windows 11 PC:
+1. **Target HPC OS / Arch:** e.g. `Linux x86_64 (HPC)`
+2. **Target HPC Python Version:** e.g. `3.11` (use the `3.x` major.minor)
+3. **Target HPC JAX / CUDA:** `jax[cuda12]` (if CUDA 12.x GPU) or `jax[cpu]` (if CPU-only)
+
+---
+
+## Stage 1 — Download on Institute PC (Windows 11, Internet-Connected)
 
 1. **Clone & prepare credentials:**
    - Configure CDS API key via `~/.cdsapirc` or `.env` (`CDSAPI_KEY=<36-char-key>`), or enter it in the GUI popup when prompted.
@@ -18,8 +36,8 @@ Workflow: **Stage 1** runs on an internet-connected **Institute PC** (ideally Li
    ```bash
    python scripts/download_setup_bundle.py
    ```
-   - Opens a GUI to select GraphCast model(s) (`0` = **ALL**, or pick specific models) and JAX target (`jax[cuda12]` or `jax[cpu]`).
-   - Skips existing files on reruns and reports `[PASS] ALL SETUP DOWNLOADS COMPLETE`.
+   - Opens a GUI with dropdowns for **Target HPC OS/Arch**, **Target HPC Python Version** (`3.10`–`3.13`), **JAX/CUDA Target** (`jax[cuda12]` / `jax[cpu]`), and **GraphCast Model(s)** (`0` = **ALL**).
+   - Cross-downloads Linux `manylinux` wheels right from Windows 11, skips existing files on reruns, and reports `[PASS] ALL SETUP DOWNLOADS COMPLETE`.
 
 3. **Download ERA5 archive year-by-year (Single + Pressure levels):**
    ```bash

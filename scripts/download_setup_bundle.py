@@ -47,33 +47,73 @@ PRESSURE_LEVELS_13 = [
 ALL_HOURS = [f"{h:02d}:00" for h in range(24)]
 
 
+PLATFORM_PRESETS = {
+    "Linux x86_64 (HPC)": ["manylinux2014_x86_64", "manylinux_2_17_x86_64", "manylinux_2_28_x86_64"],
+    "Linux aarch64 (ARM HPC)": ["manylinux2014_aarch64", "manylinux_2_17_aarch64", "manylinux_2_28_aarch64"],
+    "Current OS (local)": [],
+}
+
+WEATHERNEXT_PURE_DEPS = [
+    "chex", "dask", "dinosaur-dycore", "dm-tree", "fiddle", "h5netcdf",
+    "jraph", "pandas", "pyproj", "rtree", "scipy", "trimesh",
+    "typing_extensions", "xarray_tensorstore",
+]
+
+
 def download_wheelhouse(
     wheel_dir: Path,
     jax_target: str = "jax[cuda12]",
+    target_os: str = "Linux x86_64 (HPC)",
+    python_version: str = "3.11",
     force: bool = False,
     dry_run: bool = False,
 ) -> None:
     wheel_dir.mkdir(parents=True, exist_ok=True)
+    sig = f"{target_os}|{python_version}|{jax_target}"
     marker = wheel_dir / ".wheels_complete"
-    if marker.exists() and not force:
-        print(f"[skip] Wheelhouse already built ({wheel_dir})")
+    if marker.exists() and marker.read_text(encoding="utf-8").strip() == sig and not force:
+        print(f"[skip] Wheelhouse already built for {sig} ({wheel_dir})")
         return
 
-    cmds = [
-        [sys.executable, "-m", "pip", "wheel", "--wheel-dir", str(wheel_dir), "-r", str(ROOT_DIR / "requirements.txt")],
-        [
-            sys.executable,
-            "-m",
-            "pip",
-            "wheel",
-            "--wheel-dir",
-            str(wheel_dir),
-            "gcsfs",
-            "dm-haiku",
-            jax_target,
-            "git+https://github.com/google-deepmind/graphcast.git",
-        ],
-    ]
+    platforms = PLATFORM_PRESETS.get(target_os, [])
+    if platforms:
+        plat_flags: list[str] = []
+        for p in platforms:
+            plat_flags.extend(["--platform", p])
+        cmds = [
+            [
+                sys.executable, "-m", "pip", "download",
+                "--dest", str(wheel_dir),
+                *plat_flags,
+                "--python-version", python_version,
+                "--only-binary=:all:",
+                "-r", str(ROOT_DIR / "requirements.txt"),
+            ],
+            [
+                sys.executable, "-m", "pip", "download",
+                "--dest", str(wheel_dir),
+                *plat_flags,
+                "--python-version", python_version,
+                "--only-binary=:all:",
+                "gcsfs", "dm-haiku", jax_target, *WEATHERNEXT_PURE_DEPS,
+            ],
+            [
+                sys.executable, "-m", "pip", "wheel",
+                "--no-deps", "--wheel-dir", str(wheel_dir),
+                "git+https://github.com/google-deepmind/xarray_jax.git@v0.1.1",
+                "git+https://github.com/google-deepmind/graphcast.git",
+            ],
+        ]
+    else:
+        cmds = [
+            [sys.executable, "-m", "pip", "wheel", "--wheel-dir", str(wheel_dir), "-r", str(ROOT_DIR / "requirements.txt")],
+            [
+                sys.executable, "-m", "pip", "wheel", "--wheel-dir", str(wheel_dir),
+                "gcsfs", "dm-haiku", jax_target,
+                "git+https://github.com/google-deepmind/graphcast.git",
+            ],
+        ]
+
     for cmd in cmds:
         if dry_run:
             print(f"[dry-run] {' '.join(cmd)}")
@@ -82,10 +122,15 @@ def download_wheelhouse(
             subprocess.run(cmd, check=True)
 
     if not dry_run:
-        marker.write_text("ok\n", encoding="utf-8")
+        marker.write_text(f"{sig}\n", encoding="utf-8")
 
 
-def _select_setup_gui(available: list[tuple[str, int | None]], default_jax: str) -> tuple[list[str], str]:
+def _select_setup_gui(
+    available: list[tuple[str, int | None]],
+    default_jax: str,
+    default_os: str,
+    default_py: str,
+) -> tuple[list[str], str, str, str]:
     import tkinter as tk
     from tkinter import messagebox, ttk
 
@@ -96,7 +141,7 @@ def _select_setup_gui(available: list[tuple[str, int | None]], default_jax: str)
     frm.grid(sticky="nsew")
 
     ttk.Label(frm, text="Select GraphCast Model(s) to Download:", font=("Segoe UI", 10, "bold")).grid(
-        row=0, column=0, sticky="w", pady=(0, 6)
+        row=0, column=0, columnspan=2, sticky="w", pady=(0, 6)
     )
 
     all_var = tk.BooleanVar(value=True)
@@ -111,7 +156,7 @@ def _select_setup_gui(available: list[tuple[str, int | None]], default_jax: str)
         all_var.set(all(v.get() for v in item_vars))
 
     ttk.Checkbutton(frm, text="0) ALL available models", variable=all_var, command=_toggle_all).grid(
-        row=1, column=0, sticky="w", pady=2
+        row=1, column=0, columnspan=2, sticky="w", pady=2
     )
     for idx, (subpath, size_bytes) in enumerate(available, start=1):
         name = Path(subpath).name
@@ -119,16 +164,32 @@ def _select_setup_gui(available: list[tuple[str, int | None]], default_jax: str)
         v = tk.BooleanVar(value=True)
         item_vars.append(v)
         ttk.Checkbutton(frm, text=f"{idx}) {name}{size_str}", variable=v, command=_sync_all).grid(
-            row=idx + 1, column=0, sticky="w", padx=(16, 0), pady=2
+            row=idx + 1, column=0, columnspan=2, sticky="w", padx=(16, 0), pady=2
         )
 
-    jax_row = len(available) + 2
-    ttk.Label(frm, text="JAX Target (for offline HPC wheelhouse):", font=("Segoe UI", 10, "bold")).grid(
-        row=jax_row, column=0, sticky="w", pady=(12, 4)
+    r0 = len(available) + 2
+    ttk.Label(frm, text="Target HPC OS / Architecture:", font=("Segoe UI", 9, "bold")).grid(
+        row=r0, column=0, sticky="w", pady=(12, 4)
+    )
+    os_var = tk.StringVar(value=default_os)
+    ttk.Combobox(frm, textvariable=os_var, values=list(PLATFORM_PRESETS.keys()), state="readonly", width=26).grid(
+        row=r0, column=1, sticky="w", padx=(10, 0), pady=(12, 4)
+    )
+
+    ttk.Label(frm, text="Target HPC Python Version:", font=("Segoe UI", 9, "bold")).grid(
+        row=r0 + 1, column=0, sticky="w", pady=4
+    )
+    py_var = tk.StringVar(value=default_py)
+    ttk.Combobox(frm, textvariable=py_var, values=["3.10", "3.11", "3.12", "3.13"], state="readonly", width=26).grid(
+        row=r0 + 1, column=1, sticky="w", padx=(10, 0), pady=4
+    )
+
+    ttk.Label(frm, text="Target HPC JAX / CUDA:", font=("Segoe UI", 9, "bold")).grid(
+        row=r0 + 2, column=0, sticky="w", pady=4
     )
     jax_var = tk.StringVar(value=default_jax)
-    ttk.Combobox(frm, textvariable=jax_var, values=["jax[cuda12]", "jax[cpu]"], state="readonly", width=24).grid(
-        row=jax_row + 1, column=0, sticky="w"
+    ttk.Combobox(frm, textvariable=jax_var, values=["jax[cuda12]", "jax[cpu]"], state="readonly", width=26).grid(
+        row=r0 + 2, column=1, sticky="w", padx=(10, 0), pady=4
     )
 
     result: dict = {"ok": False}
@@ -144,20 +205,22 @@ def _select_setup_gui(available: list[tuple[str, int | None]], default_jax: str)
         result["ok"] = True
         result["models"] = chosen
         result["jax"] = jax_var.get()
+        result["os"] = os_var.get()
+        result["py"] = py_var.get()
         root.destroy()
 
     def _cancel() -> None:
         root.destroy()
 
     btns = ttk.Frame(frm)
-    btns.grid(row=jax_row + 2, column=0, sticky="e", pady=(14, 0))
+    btns.grid(row=r0 + 3, column=0, columnspan=2, sticky="e", pady=(14, 0))
     ttk.Button(btns, text="Cancel", command=_cancel).grid(row=0, column=0, padx=(0, 8))
     ttk.Button(btns, text="Start Download", command=_start).grid(row=0, column=1)
 
     root.mainloop()
     if not result["ok"]:
         raise SystemExit("Setup cancelled by user.")
-    return result["models"], result["jax"]
+    return result["models"], result["jax"], result["os"], result["py"]
 
 
 def select_models(models_arg: str | None) -> list[str]:
@@ -297,20 +360,31 @@ def main() -> int:
     parser.add_argument("--wheel-dir", type=Path, default=ROOT_DIR / "wheelhouse")
     parser.add_argument("--cache-dir", type=Path, default=ROOT_DIR / "outputs" / "gc_cache")
     parser.add_argument("--jax-target", type=str, default="jax[cuda12]", help="e.g. jax[cuda12] or jax[cpu]")
+    parser.add_argument("--target-os", choices=list(PLATFORM_PRESETS.keys()), default="Linux x86_64 (HPC)")
+    parser.add_argument("--python-version", default="3.11", help="Target HPC Python version (e.g. 3.10, 3.11, 3.12, 3.13)")
     parser.add_argument("--models", type=str, default=None, help="0 for all, or comma-separated indices (e.g. 1,2)")
     parser.add_argument("--force-wheels", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
     jax_target = args.jax_target
+    target_os = args.target_os
+    py_ver = args.python_version
     if args.models is None and gui_available():
         available = list_available_models()
-        selected_models, jax_target = _select_setup_gui(available, jax_target)
+        selected_models, jax_target, target_os, py_ver = _select_setup_gui(available, jax_target, target_os, py_ver)
     else:
         selected_models = None
 
     print("=== 1/4 Building offline Python wheelhouse ===")
-    download_wheelhouse(args.wheel_dir, jax_target=jax_target, force=args.force_wheels, dry_run=args.dry_run)
+    download_wheelhouse(
+        args.wheel_dir,
+        jax_target=jax_target,
+        target_os=target_os,
+        python_version=py_ver,
+        force=args.force_wheels,
+        dry_run=args.dry_run,
+    )
 
     print("\n=== 2/4 Downloading GraphCast model(s) & normalization stats (GCS) ===")
     if selected_models is None:
