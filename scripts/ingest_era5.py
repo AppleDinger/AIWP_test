@@ -73,14 +73,15 @@ def ingest_era5_yearly(
     pressure_levels: list[str] = PRESSURE_LEVELS_13,
     area: list[float] | None = None,  # [North, West, South, East]
     split_pressure_by_month: bool = True,
+    split_single_by_month: bool = False,
     dry_run: bool = False,
 ) -> None:
     """
-    Download hourly ERA5 single-level and pressure-level data in 1-year outer chunks.
+    Download hourly ERA5 single-level and pressure-level data.
 
-    Because full-year global hourly pressure-level GRIB files are large and frequently
-    hit CDS batch limits, `split_pressure_by_month=True` writes monthly files under
-    `datasets/pressure_levels/<year>/` while keeping the outer loop year-by-year.
+    `split_pressure_by_month=True` writes monthly files under `datasets/pressure_levels/<year>/`.
+    `split_single_by_month=True` writes monthly files under `datasets/single_levels/<year>/`,
+    automatically skipping if a full-year `era5_single_<year>.grib` already exists.
     """
     client = None if dry_run else cdsapi.Client()
 
@@ -88,26 +89,53 @@ def ingest_era5_yearly(
         year_str = str(year)
         print(f"=== Year chunk: {year} ===")
 
-        single_request: dict = {
-            "product_type": ["reanalysis"],
-            "variable": SINGLE_VARS,
-            "year": [year_str],
-            "month": months,
-            "day": days,
-            "time": hours,
-            "data_format": "grib",
-            "download_format": "unarchived",
-        }
-        if area is not None:
-            single_request["area"] = area
+        yearly_single = OUT_DIR / "single_levels" / f"era5_single_{year}.grib"
+        if split_single_by_month:
+            if yearly_single.exists() and yearly_single.stat().st_size > 0:
+                print(f"[skip] {yearly_single} already exists (covers all months of {year})")
+            else:
+                for month in months:
+                    single_request: dict = {
+                        "product_type": ["reanalysis"],
+                        "variable": SINGLE_VARS,
+                        "year": [year_str],
+                        "month": [month],
+                        "day": days,
+                        "time": hours,
+                        "data_format": "grib",
+                        "download_format": "unarchived",
+                    }
+                    if area is not None:
+                        single_request["area"] = area
 
-        _download_chunk(
-            client,
-            DATASET_SINGLE,
-            single_request,
-            OUT_DIR / "single_levels" / f"era5_single_{year}.grib",
-            dry_run=dry_run,
-        )
+                    _download_chunk(
+                        client,
+                        DATASET_SINGLE,
+                        single_request,
+                        OUT_DIR / "single_levels" / year_str / f"era5_single_{year}_{month}.grib",
+                        dry_run=dry_run,
+                    )
+        else:
+            single_request = {
+                "product_type": ["reanalysis"],
+                "variable": SINGLE_VARS,
+                "year": [year_str],
+                "month": months,
+                "day": days,
+                "time": hours,
+                "data_format": "grib",
+                "download_format": "unarchived",
+            }
+            if area is not None:
+                single_request["area"] = area
+
+            _download_chunk(
+                client,
+                DATASET_SINGLE,
+                single_request,
+                yearly_single,
+                dry_run=dry_run,
+            )
 
         if split_pressure_by_month:
             for month in months:

@@ -12,7 +12,7 @@
 > python scripts/download_setup_bundle.py
 > ```
 >
-> **2. Download the multi-year ERA5 archive (single + pressure levels) year-by-year:**
+> **2. Download ERA5 data month-by-month (1-year scope, single + pressure levels, with GRIB deduplication for 200 GB staging -> 5 TB drive):**
 >
 > ```bash
 > python scripts/download_era5_yearly.py

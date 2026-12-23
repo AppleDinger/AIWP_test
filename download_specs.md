@@ -39,11 +39,14 @@ Record these 3 values to select in the GUI dropdowns on your Windows 11 PC:
    - Opens a GUI with dropdowns for **Target HPC OS/Arch**, **Target HPC Python Version** (`3.10`–`3.13`), **JAX/CUDA Target** (`jax[cuda12]` / `jax[cpu]`), and **GraphCast Model(s)** (`0` = **ALL**).
    - Cross-downloads Linux `manylinux` wheels right from Windows 11, skips existing files on reruns, and reports `[PASS] ALL SETUP DOWNLOADS COMPLETE`.
 
-3. **Download ERA5 archive year-by-year (Single + Pressure levels):**
+3. **Download ERA5 data month-by-month (1-year scope, Single + Pressure levels):**
+   Designed for 200 GB local disk staging before uploading to your 5 TB drive:
    ```bash
    python scripts/download_era5_yearly.py
    ```
-   - Opens a GUI loop to select each year (`2017–2026`); click **Done (0)** when finished.
+   - Opens a GUI loop with **Year** (`2017–2026`) and **Month** (`01..12` or `ALL`) dropdowns.
+   - Deduplicates automatically: skips any monthly GRIB already on disk, and skips monthly single-level downloads if a full-year `era5_single_<YEAR>.grib` already exists.
+   - Click **Done (0)** when finished.
 
 *(All scripts auto-fallback to terminal prompts if no display is available, or pass `--no-gui`.)*
 
@@ -79,6 +82,6 @@ Record these 3 values to select in the GUI dropdowns on your Windows 11 PC:
   - Selected `.npz` model(s): `GraphCast_small` (1.0°, 13 levels), `GraphCast` (0.25°, 37 levels), `GraphCast_operational` (0.25°, 13 levels)
   - Stats & template: `diffs_stddev_by_level.nc`, `mean_by_level.nc`, `stddev_by_level.nc`, `source-era5_date-2022-01-01_res-1.0_levels-13_steps-01.nc`
 - **`outputs/gc_cache/era5_2day/` (from CDS)**: `era5_single_2024_01_01_02.grib`, `era5_pressure_2024_01_01_02.grib`
-- **`datasets/` (from CDS, `2017–2026`)**:
-  - `datasets/single_levels/era5_single_<YEAR>.grib` (`10u`, `10v`, `2d`, `2t`, `msl`, `sst`, `sp`, `tp`, hourly)
-  - `datasets/pressure_levels/<YEAR>/era5_pressure_<YEAR>_<MM>.grib` (`z`, `q`, `t`, `u`, `v`, `w`, 13 levels `50..1000` hPa, hourly)
+- **`datasets/` (from CDS, 1-year study, monthly GRIBs)**:
+  - `datasets/single_levels/<YEAR>/era5_single_<YEAR>_<MM>.grib` *(or `datasets/single_levels/era5_single_<YEAR>.grib` if full-year already downloaded)* — `10u`, `10v`, `2d`, `2t`, `msl`, `sst`, `sp`, `tp`, hourly
+  - `datasets/pressure_levels/<YEAR>/era5_pressure_<YEAR>_<MM>.grib` — `z`, `q`, `t`, `u`, `v`, `w`, 13 levels `50..1000` hPa, hourly

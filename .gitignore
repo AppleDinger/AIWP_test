@@ -7,3 +7,6 @@ checkpoints/
 .env
 __pycache__/
 .venv/
+wheelhouse/
+*.whl
+*.part

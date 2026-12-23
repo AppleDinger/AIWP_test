@@ -79,6 +79,13 @@ def _months_in_span(start_dt: dt.datetime, end_dt: dt.datetime) -> list[tuple[in
     return months
 
 
+def _resolve_single_grib(datasets_dir: Path, year: int, month: int) -> Path:
+    yearly = datasets_dir / "single_levels" / f"era5_single_{year}.grib"
+    if yearly.exists() and yearly.stat().st_size > 0:
+        return yearly
+    return datasets_dir / "single_levels" / str(year) / f"era5_single_{year}_{month:02d}.grib"
+
+
 def check_required_files(
     start_dt: dt.datetime,
     end_dt: dt.datetime,
@@ -98,12 +105,10 @@ def check_required_files(
     # Include 12h lookback before first init and x_days truth after last init
     span_start = start_dt - dt.timedelta(hours=12)
     span_end = end_dt + dt.timedelta(days=x_days)
-    years = sorted({y for y, _ in _months_in_span(span_start, span_end)})
-    for y in years:
-        sp = datasets_dir / "single_levels" / f"era5_single_{y}.grib"
+    for y, m in _months_in_span(span_start, span_end):
+        sp = _resolve_single_grib(datasets_dir, y, m)
         if not (sp.exists() and sp.stat().st_size > 0):
             missing.append(str(sp))
-    for y, m in _months_in_span(span_start, span_end):
         pp = datasets_dir / "pressure_levels" / str(y) / f"era5_pressure_{y}_{m:02d}.grib"
         if not (pp.exists() and pp.stat().st_size > 0):
             missing.append(str(pp))
@@ -113,7 +118,7 @@ def check_required_files(
 
 def _load_slice_for_window(
     datasets_dir: Path,
-    single_cache: dict[int, xr.Dataset],
+    single_cache: dict[Path, xr.Dataset],
     press_cache: dict[tuple[int, int], xr.Dataset],
     t_init: dt.datetime,
     lead_steps: int,
@@ -122,11 +127,15 @@ def _load_slice_for_window(
     t_first = t_init - dt.timedelta(hours=12)
     t_last = t_init + dt.timedelta(hours=6 * lead_steps)
     months = _months_in_span(t_first, t_last)
-    years = sorted({y for y, _ in months})
 
-    for y in years:
-        if y not in single_cache:
-            single_cache[y] = bridge.open_grib_no_idx(datasets_dir / "single_levels" / f"era5_single_{y}.grib")
+    single_paths: list[Path] = []
+    for y, m in months:
+        sp = _resolve_single_grib(datasets_dir, y, m)
+        if sp not in single_paths:
+            single_paths.append(sp)
+        if sp not in single_cache:
+            single_cache[sp] = bridge.open_grib_no_idx(sp)
+
     for ym in months:
         if ym not in press_cache:
             y, m = ym
@@ -134,7 +143,7 @@ def _load_slice_for_window(
                 datasets_dir / "pressure_levels" / str(y) / f"era5_pressure_{y}_{m:02d}.grib"
             )
 
-    ds_s = single_cache[years[0]] if len(years) == 1 else xr.concat([single_cache[y] for y in years], dim="time")
+    ds_s = single_cache[single_paths[0]] if len(single_paths) == 1 else xr.concat([single_cache[p] for p in single_paths], dim="time")
     ds_p = press_cache[months[0]] if len(months) == 1 else xr.concat([press_cache[ym] for ym in months], dim="time")
 
     t_s = np.datetime64(t_first, "ns")
@@ -446,7 +455,7 @@ def run_study(
         print("[FAIL] No evaluation windows assigned to this shard.")
         return 1
 
-    single_cache: dict[int, xr.Dataset] = {}
+    single_cache: dict[Path, xr.Dataset] = {}
     press_cache: dict[tuple[int, int], xr.Dataset] = {}
     all_rows: list[dict] = []
 
