@@ -16,7 +16,9 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
+import socket
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -156,11 +158,21 @@ def submit_year(year: int, max_workers: int = 24, dry_run: bool = False) -> bool
 
     ensure_cdsapi()
     ensure_cds_credentials()
+    try:
+        socket.getaddrinfo("cds.climate.copernicus.eu", 443)
+    except OSError as exc:
+        print(f"[FAIL] Cannot resolve cds.climate.copernicus.eu ({exc}). Check your internet/DNS/VPN connection.")
+        return False
+
     _record_requested_year(year)
 
     errors: list[tuple[Path, Exception]] = []
     with ThreadPoolExecutor(max_workers=min(max_workers, len(tasks))) as pool:
-        futs = {pool.submit(_run_one_task, ds, req, dest): dest for ds, req, dest in tasks}
+        futs = {}
+        for idx, (ds, req, dest) in enumerate(tasks):
+            if idx > 0:
+                time.sleep(0.25)
+            futs[pool.submit(_run_one_task, ds, req, dest)] = dest
         for fut in as_completed(futs):
             dest = futs[fut]
             try:
@@ -218,7 +230,7 @@ def _prompt_year_gui(datasets_dir: Path) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Submit all missing monthly CDS requests for a year concurrently.")
     parser.add_argument("--year", type=int, default=None, help="Target year (prompts via GUI/terminal if omitted)")
-    parser.add_argument("--workers", type=int, default=24, help="Concurrent CDS requests (default: 24)")
+    parser.add_argument("--workers", type=int, default=6, help="Concurrent CDS requests (default: 6)")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--no-gui", action="store_true")
     args = parser.parse_args()
