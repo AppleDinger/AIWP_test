@@ -39,14 +39,17 @@ Record these 3 values to select in the GUI dropdowns on your Windows 11 PC:
    - Opens a GUI with dropdowns for **Target HPC OS/Arch**, **Target HPC Python Version** (`3.10`–`3.13`), **JAX/CUDA Target** (`jax[cuda12]` / `jax[cpu]`), and **GraphCast Model(s)** (`0` = **ALL**).
    - Cross-downloads Linux `manylinux` wheels right from Windows 11, skips existing files on reruns, and reports `[PASS] ALL SETUP DOWNLOADS COMPLETE`.
 
-3. **Download ERA5 data month-by-month (1-year scope, Single + Pressure levels):**
-   Designed for 200 GB local disk staging before uploading to your 5 TB drive:
-   ```bash
-   python scripts/download_era5_yearly.py
-   ```
-   - Opens a GUI loop with **Year** (`2017–2026`) and **Month** (`01..12` or `ALL`) dropdowns.
-   - Deduplicates automatically: skips any monthly GRIB already on disk, and skips monthly single-level downloads if a full-year `era5_single_<YEAR>.grib` already exists.
-   - Click **Done (0)** when finished.
+3. **Download ERA5 data for 1 year (Single + Pressure levels, monthly GRIBs):**
+   - **Option A — Submit all 24 monthly requests for a year in parallel (fastest CDS queue):**
+     ```bash
+     python scripts/submit_cds_year.py
+     ```
+     Opens a GUI showing **Years Requested / On Disk** and a **Year** dropdown; fires all missing monthly single + pressure requests for that year at once (deduplicating against `era5_single_<YEAR>.grib` or any existing monthly GRIBs).
+   - **Option B — Download one month at a time (if 200 GB disk space is tight):**
+     ```bash
+     python scripts/download_era5_yearly.py
+     ```
+     Opens a GUI loop with **Year** (`2017–2026`) and **Month** (`01..12` or `ALL`) dropdowns so you can move completed months to the 5 TB drive between downloads. Click **Done (0)** when finished.
 
 *(All scripts auto-fallback to terminal prompts if no display is available, or pass `--no-gui`.)*
 
