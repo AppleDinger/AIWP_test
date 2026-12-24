@@ -40,16 +40,26 @@ Record these 3 values to select in the GUI dropdowns on your Windows 11 PC:
    - Cross-downloads Linux `manylinux` wheels right from Windows 11, skips existing files on reruns, and reports `[PASS] ALL SETUP DOWNLOADS COMPLETE`.
 
 3. **Download ERA5 data for 1 year (Single + Pressure levels, monthly GRIBs):**
-   - **Option A — Submit all 24 monthly requests for a year in parallel (fastest CDS queue):**
+   - **Option A — Submit missing monthly requests for a year concurrently (fastest CDS queue):**
      ```bash
-     python scripts/submit_cds_year.py
+     python scripts/submit_cds_year.py              # GUI (Institute PC)
+     python scripts/submit_cds_year.py --no-gui --year 2017   # Terminal-only
      ```
-     Opens a GUI showing **Years Requested / On Disk** and a **Year** dropdown; fires all missing monthly single + pressure requests for that year at once (deduplicating against `era5_single_<YEAR>.grib` or any existing monthly GRIBs).
-   - **Option B — Download one month at a time (if 200 GB disk space is tight):**
+     Opens a GUI showing **Years Requested / On Disk** and a **Year** dropdown; skips any month already on disk or marked downloaded/transferred in `era5_tracking.json`.
+   - **Option B — Download one month at a time (for 200 GB disk -> 5 TB drive staging):**
      ```bash
-     python scripts/download_era5_yearly.py
+     python scripts/download_era5_yearly.py         # GUI (Institute PC)
+     python scripts/download_era5_yearly.py --no-gui          # Terminal-only
      ```
-     Opens a GUI loop with **Year** (`2017–2026`) and **Month** (`01..12` or `ALL`) dropdowns so you can move completed months to the 5 TB drive between downloads. Click **Done (0)** when finished.
+     Click **Done (0)** when finished.
+
+4. **Track Downloaded & Transferred Months (kept outside `datasets/` in `era5_tracking.json`):**
+   ```bash
+   python scripts/track_era5.py                   # GUI: Year dropdown + Single/Pressure Downloaded & Transferred checkboxes
+   python scripts/track_era5.py --no-gui --year 2017        # Terminal table
+   python scripts/track_era5.py --sync                      # Auto-sync downloaded flags from datasets/
+   ```
+   *(Tracking lives in `era5_tracking.json` and `era5_requested_years.json` at the repo root—outside `datasets/`—so `datasets/` can be transferred as-is.)*
 
 *(All scripts auto-fallback to terminal prompts if no display is available, or pass `--no-gui`.)*
 
@@ -69,12 +79,15 @@ Record these 3 values to select in the GUI dropdowns on your Windows 11 PC:
    pytest -q -m "not live"
    python scripts/run_graphcast_poc.py --year 2024 --month 01 --day1 01 --day2 02 --steps 4
    ```
-4. **Run multi-day / multi-year Evaluation Study (`ddmmyy-ddmmyy`):**
+4. **Run multi-day / multi-year Evaluation Study on HPC (Terminal-only / no GUI):**
    ```bash
-   python scripts/run_eval_study.py
+   # Interactive terminal prompts (auto-detects headless HPC, or pass --no-gui):
+   python scripts/run_eval_study.py --no-gui
+
+   # Or non-interactive Slurm / CLI command:
+   python scripts/run_eval_study.py --range 010117-311217 --days 10 --model operational --batch-size 2
    ```
-   - Auto-detects available GPUs and opens a GUI (or terminal prompts on headless nodes) for date range, model (`operational` 0.25° for H100 or `small` 1.0°), forecast horizon `x` days (default `10`), GPU batch size, and multi-GPU/Slurm parallelism.
-   - Outputs CSV, JSON summary, static PNG, and offline interactive HTML (`outputs/eval_study_*_interactive.html`).
+   - Auto-detects available GPUs and outputs CSV, JSON summary, static PNG, and offline interactive HTML (`outputs/eval_study_*_interactive.html`).
 
 ---
 

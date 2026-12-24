@@ -12,9 +12,10 @@
 > python scripts/download_setup_bundle.py
 > ```
 >
-> **2. Download 1-year ERA5 data (monthly single + pressure GRIBs, with deduplication):**
-> - **Fastest (submit all 24 monthly requests for a year at once):** `python scripts/submit_cds_year.py`
-> - **Disk-saving (one month at a time for 200 GB -> 5 TB drive):** `python scripts/download_era5_yearly.py`
+> **2. Download 1-year ERA5 data (monthly single + pressure GRIBs, with deduplication & tracking):**
+> - **Parallel year submitter:** `python scripts/submit_cds_year.py` *(or `--no-gui --year 2017`)*
+> - **One month at a time (200 GB -> 5 TB drive):** `python scripts/download_era5_yearly.py` *(or `--no-gui`)*
+> - **Track Downloaded / Transferred (`era5_tracking.json`, outside `datasets/`):** `python scripts/track_era5.py` *(or `--no-gui --year 2017`)*
 >
 > **3. Transfer the populated `AIWP_test/` folder to the air-gapped HPC, install offline from `wheelhouse/`, and run the evaluation study (`python scripts/run_eval_study.py`). See [`download_specs.md`](download_specs.md).**
 
@@ -32,8 +33,9 @@ outputs/                           # PoC predictions, bridged NetCDFs, and plots
 scripts/
   download_common.py               # Shared GUI/terminal, GCS, and CDS credential helpers
   download_setup_bundle.py         # Stage 1: Wheelhouse, GraphCast models, stats & 2-day demo
-  submit_cds_year.py               # Stage 1: Submit all 24 monthly CDS requests for a year at once
+  submit_cds_year.py               # Stage 1: Submit all missing monthly CDS requests for a year
   download_era5_yearly.py          # Stage 1: Interactive month-by-month ERA5 downloader
+  track_era5.py                    # GUI/CLI tracker for downloaded & transferred months (era5_tracking.json)
   download_all_offline.py          # Legacy single-shot offline bundle downloader
   ingest_era5.py                   # Hourly ERA5 CDS downloader (2017-2026)
   test_ingest.py                   # Unit tests and optional live CDS smoke test

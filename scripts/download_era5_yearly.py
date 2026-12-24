@@ -16,17 +16,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from download_common import ROOT_DIR, ensure_cds_credentials, ensure_cdsapi, gui_available, is_nonempty
+from track_era5 import is_tracked_done, mark_downloaded
 
 
 def _single_exists(datasets_dir: Path, year: int, month: str) -> bool:
     yearly_single = datasets_dir / "single_levels" / f"era5_single_{year}.grib"
     monthly_single = datasets_dir / "single_levels" / str(year) / f"era5_single_{year}_{month}.grib"
-    return is_nonempty(yearly_single) or is_nonempty(monthly_single)
+    return is_nonempty(yearly_single) or is_nonempty(monthly_single) or is_tracked_done(year, month, "single")
 
 
 def _pressure_exists(datasets_dir: Path, year: int, month: str) -> bool:
     monthly_press = datasets_dir / "pressure_levels" / str(year) / f"era5_pressure_{year}_{month}.grib"
-    return is_nonempty(monthly_press)
+    return is_nonempty(monthly_press) or is_tracked_done(year, month, "pressure")
 
 
 def verify_months(year: int, months: list[str]) -> bool:
@@ -74,6 +75,14 @@ def download_year_months(year: int, months: list[str], dry_run: bool = False) ->
             split_single_by_month=True,
             dry_run=False,
         )
+        ds_dir = ROOT_DIR / "datasets"
+        for m in months:
+            if is_nonempty(ds_dir / "single_levels" / f"era5_single_{year}.grib") or is_nonempty(
+                ds_dir / "single_levels" / str(year) / f"era5_single_{year}_{m}.grib"
+            ):
+                mark_downloaded(year, m, "single")
+            if is_nonempty(ds_dir / "pressure_levels" / str(year) / f"era5_pressure_{year}_{m}.grib"):
+                mark_downloaded(year, m, "pressure")
         return verify_months(year, months)
 
     try:

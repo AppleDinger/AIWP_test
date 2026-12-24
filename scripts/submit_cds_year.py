@@ -24,8 +24,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from download_common import ROOT_DIR, ensure_cds_credentials, ensure_cdsapi, gui_available, is_nonempty
+from track_era5 import is_tracked_done, mark_downloaded
 
-REQUESTED_LOG = ROOT_DIR / "datasets" / ".requested_years.json"
+REQUESTED_LOG = ROOT_DIR / "era5_requested_years.json"
 
 ALL_MONTHS = [f"{m:02d}" for m in range(1, 13)]
 ALL_DAYS = [f"{d:02d}" for d in range(1, 32)]
@@ -92,7 +93,7 @@ def _build_year_tasks(datasets_dir: Path, year: int) -> list[tuple[str, dict, Pa
     full_single = is_nonempty(datasets_dir / "single_levels" / f"era5_single_{year}.grib")
 
     for m in ALL_MONTHS:
-        if not full_single:
+        if not full_single and not is_tracked_done(year, m, "single"):
             sp = datasets_dir / "single_levels" / y_str / f"era5_single_{year}_{m}.grib"
             if not is_nonempty(sp):
                 tasks.append((
@@ -108,10 +109,11 @@ def _build_year_tasks(datasets_dir: Path, year: int) -> list[tuple[str, dict, Pa
                         "download_format": "unarchived",
                     },
                     sp,
+                    ("single", m),
                 ))
 
         pp = datasets_dir / "pressure_levels" / y_str / f"era5_pressure_{year}_{m}.grib"
-        if not is_nonempty(pp):
+        if not is_tracked_done(year, m, "pressure") and not is_nonempty(pp):
             tasks.append((
                 "reanalysis-era5-pressure-levels",
                 {
@@ -126,11 +128,12 @@ def _build_year_tasks(datasets_dir: Path, year: int) -> list[tuple[str, dict, Pa
                     "download_format": "unarchived",
                 },
                 pp,
+                ("pressure", m),
             ))
     return tasks
 
 
-def _run_one_task(dataset: str, request: dict, dest: Path) -> Path:
+def _run_one_task(dataset: str, request: dict, dest: Path, year: int, kind: str, month: str) -> Path:
     import cdsapi
 
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -139,6 +142,7 @@ def _run_one_task(dataset: str, request: dict, dest: Path) -> Path:
     print(f"[submit] {dest.name}")
     client.retrieve(dataset, request).download(str(part))
     part.replace(dest)
+    mark_downloaded(year, month, kind)
     print(f"[saved] {dest}")
     return dest
 
@@ -152,7 +156,7 @@ def submit_year(year: int, max_workers: int = 24, dry_run: bool = False) -> bool
 
     print(f"\n=== Submitting {len(tasks)} CDS request(s) for {year} (workers={min(max_workers, len(tasks))}) ===")
     if dry_run:
-        for ds, _, dest in tasks:
+        for ds, _, dest, _ in tasks:
             print(f"[dry-run] {ds} -> {dest}")
         return True
 
@@ -169,10 +173,10 @@ def submit_year(year: int, max_workers: int = 24, dry_run: bool = False) -> bool
     errors: list[tuple[Path, Exception]] = []
     with ThreadPoolExecutor(max_workers=min(max_workers, len(tasks))) as pool:
         futs = {}
-        for idx, (ds, req, dest) in enumerate(tasks):
+        for idx, (ds, req, dest, (kind, m)) in enumerate(tasks):
             if idx > 0:
                 time.sleep(0.25)
-            futs[pool.submit(_run_one_task, ds, req, dest)] = dest
+            futs[pool.submit(_run_one_task, ds, req, dest, year, kind, m)] = dest
         for fut in as_completed(futs):
             dest = futs[fut]
             try:

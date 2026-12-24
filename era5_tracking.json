@@ -1,0 +1,16 @@
+{
+  "2017": {
+    "01": {
+      "pressure_downloaded": true,
+      "pressure_transferred": true,
+      "single_downloaded": true,
+      "single_transferred": true
+    },
+    "02": {
+      "pressure_downloaded": false,
+      "pressure_transferred": false,
+      "single_downloaded": true,
+      "single_transferred": true
+    }
+  }
+}
