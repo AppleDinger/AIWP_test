@@ -16,35 +16,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from download_common import (
     GCS_STATS_AND_SAMPLE,
     ROOT_DIR,
+    download_demo_2day,
     download_url,
-    ensure_cds_credentials,
-    ensure_cdsapi,
     gcs_url,
     gui_available,
     is_nonempty,
     list_available_models,
 )
-
-CDS_DEMO_SINGLE_VARS = [
-    "10m_u_component_of_wind",
-    "10m_v_component_of_wind",
-    "2m_temperature",
-    "mean_sea_level_pressure",
-    "total_precipitation",
-]
-CDS_DEMO_PRESSURE_VARS = [
-    "geopotential",
-    "specific_humidity",
-    "temperature",
-    "u_component_of_wind",
-    "v_component_of_wind",
-    "vertical_velocity",
-]
-PRESSURE_LEVELS_13 = [
-    "50", "100", "150", "200", "250", "300",
-    "400", "500", "600", "700", "850", "925", "1000",
-]
-ALL_HOURS = [f"{h:02d}:00" for h in range(24)]
 
 
 PLATFORM_PRESETS = {
@@ -256,84 +234,7 @@ def select_models(models_arg: str | None) -> list[str]:
     return chosen
 
 
-def download_demo_2day(
-    cache_dir: Path,
-    year: str = "2024",
-    month: str = "01",
-    day1: str = "01",
-    day2: str = "02",
-    dry_run: bool = False,
-) -> list[Path]:
-    era5_dir = cache_dir / "era5_2day"
-    era5_dir.mkdir(parents=True, exist_ok=True)
-    single_path = era5_dir / f"era5_single_{year}_{month}_{day1}_{day2}.grib"
-    press_path = era5_dir / f"era5_pressure_{year}_{month}_{day1}_{day2}.grib"
-
-    need_single = not is_nonempty(single_path)
-    need_press = not is_nonempty(press_path)
-
-    client = None
-    if (need_single or need_press) and not dry_run:
-        ensure_cdsapi()
-        ensure_cds_credentials()
-        import cdsapi
-        client = cdsapi.Client()
-
-    if need_single:
-        if dry_run:
-            print(f"[dry-run] CDS single-level 2-day -> {single_path}")
-        else:
-            part = single_path.with_suffix(".grib.part")
-            print(f"[fetch] {single_path.name}")
-            client.retrieve(
-                "reanalysis-era5-single-levels",
-                {
-                    "product_type": ["reanalysis"],
-                    "variable": CDS_DEMO_SINGLE_VARS,
-                    "year": [year],
-                    "month": [month],
-                    "day": [day1, day2],
-                    "time": ALL_HOURS,
-                    "grid": ["1.0", "1.0"],
-                    "data_format": "grib",
-                    "download_format": "unarchived",
-                },
-            ).download(str(part))
-            part.replace(single_path)
-            print(f"[saved] {single_path}")
-    else:
-        print(f"[skip] {single_path}")
-
-    if need_press:
-        if dry_run:
-            print(f"[dry-run] CDS pressure-level 2-day -> {press_path}")
-        else:
-            part = press_path.with_suffix(".grib.part")
-            print(f"[fetch] {press_path.name}")
-            client.retrieve(
-                "reanalysis-era5-pressure-levels",
-                {
-                    "product_type": ["reanalysis"],
-                    "variable": CDS_DEMO_PRESSURE_VARS,
-                    "year": [year],
-                    "month": [month],
-                    "day": [day1, day2],
-                    "time": ALL_HOURS,
-                    "pressure_level": PRESSURE_LEVELS_13,
-                    "grid": ["1.0", "1.0"],
-                    "data_format": "grib",
-                    "download_format": "unarchived",
-                },
-            ).download(str(part))
-            part.replace(press_path)
-            print(f"[saved] {press_path}")
-    else:
-        print(f"[skip] {press_path}")
-
-    return [single_path, press_path]
-
-
-def verify_setup(wheel_dir: Path, cache_dir: Path, selected_models: list[str], demo_files: list[Path]) -> bool:
+def verify_setup(wheel_dir: Path, cache_dir: Path, selected_models: list[str], demo_files: list[Path] | tuple[Path, ...]) -> bool:
     missing: list[str] = []
     if not list(wheel_dir.glob("*.whl")):
         missing.append(f"{wheel_dir}/*.whl")
@@ -393,7 +294,7 @@ def main() -> int:
         download_url(gcs_url(subpath), args.cache_dir / Path(subpath).name, dry_run=args.dry_run)
 
     print("\n=== 3/4 Downloading 2-day 1.0-deg ERA5 demo dataset (CDS) ===")
-    demo_files = download_demo_2day(args.cache_dir, dry_run=args.dry_run)
+    demo_files = download_demo_2day(args.cache_dir / "era5_2day", dry_run=args.dry_run)
 
     if args.dry_run:
         print("\n[DRY-RUN] Setup bundle plan complete.")

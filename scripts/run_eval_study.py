@@ -34,27 +34,20 @@ import xarray as xr
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import inspect_grib_schema as bridge
-from download_common import gui_available
+from download_common import (
+    FALLBACK_MODELS,
+    GCS_STATS_AND_SAMPLE,
+    gui_available,
+    is_nonempty,
+    resolve_single_grib,
+)
 
 MODEL_FILES = {
-    "small": (
-        "GraphCast_small - ERA5 1979-2015 - resolution 1.0 - "
-        "pressure levels 13 - mesh 2to5 - precipitation input and output.npz",
-        1.0,
-    ),
-    "operational": (
-        "GraphCast_operational - ERA5-HRES 1979-2021 - resolution 0.25 - "
-        "pressure levels 13 - mesh 2to6 - precipitation output only.npz",
-        None,
-    ),
+    "small": (Path(FALLBACK_MODELS[0]).name, 1.0),
+    "operational": (Path(FALLBACK_MODELS[2]).name, None),
 }
 
-STATS_FILES = [
-    "diffs_stddev_by_level.nc",
-    "mean_by_level.nc",
-    "stddev_by_level.nc",
-    "source-era5_date-2022-01-01_res-1.0_levels-13_steps-01.nc",
-]
+STATS_FILES = [Path(s).name for s in GCS_STATS_AND_SAMPLE]
 
 
 def parse_ddmmyy_range(range_str: str) -> tuple[dt.datetime, dt.datetime]:
@@ -79,13 +72,6 @@ def _months_in_span(start_dt: dt.datetime, end_dt: dt.datetime) -> list[tuple[in
     return months
 
 
-def _resolve_single_grib(datasets_dir: Path, year: int, month: int) -> Path:
-    yearly = datasets_dir / "single_levels" / f"era5_single_{year}.grib"
-    if yearly.exists() and yearly.stat().st_size > 0:
-        return yearly
-    return datasets_dir / "single_levels" / str(year) / f"era5_single_{year}_{month:02d}.grib"
-
-
 def check_required_files(
     start_dt: dt.datetime,
     end_dt: dt.datetime,
@@ -99,18 +85,18 @@ def check_required_files(
     ckpt_name, _ = MODEL_FILES[model_key]
     for fname in [ckpt_name, *STATS_FILES]:
         p = cache_dir / fname
-        if not (p.exists() and p.stat().st_size > 0):
+        if not is_nonempty(p):
             missing.append(str(p))
 
     # Include 12h lookback before first init and x_days truth after last init
     span_start = start_dt - dt.timedelta(hours=12)
     span_end = end_dt + dt.timedelta(days=x_days)
     for y, m in _months_in_span(span_start, span_end):
-        sp = _resolve_single_grib(datasets_dir, y, m)
-        if not (sp.exists() and sp.stat().st_size > 0):
+        sp = resolve_single_grib(datasets_dir, y, m)
+        if not is_nonempty(sp):
             missing.append(str(sp))
         pp = datasets_dir / "pressure_levels" / str(y) / f"era5_pressure_{y}_{m:02d}.grib"
-        if not (pp.exists() and pp.stat().st_size > 0):
+        if not is_nonempty(pp):
             missing.append(str(pp))
 
     return missing
@@ -130,7 +116,7 @@ def _load_slice_for_window(
 
     single_paths: list[Path] = []
     for y, m in months:
-        sp = _resolve_single_grib(datasets_dir, y, m)
+        sp = resolve_single_grib(datasets_dir, y, m)
         if sp not in single_paths:
             single_paths.append(sp)
         if sp not in single_cache:

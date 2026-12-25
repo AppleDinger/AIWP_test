@@ -15,14 +15,22 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from download_common import ROOT_DIR, ensure_cds_credentials, ensure_cdsapi, gui_available, is_nonempty
+from download_common import (
+    ALL_MONTHS,
+    ROOT_DIR,
+    build_era5_request,
+    download_cds_grib,
+    ensure_cds_credentials,
+    ensure_cdsapi,
+    gui_available,
+    is_nonempty,
+    resolve_single_grib,
+)
 from track_era5 import is_tracked_done, mark_downloaded
 
 
 def _single_exists(datasets_dir: Path, year: int, month: str) -> bool:
-    yearly_single = datasets_dir / "single_levels" / f"era5_single_{year}.grib"
-    monthly_single = datasets_dir / "single_levels" / str(year) / f"era5_single_{year}_{month}.grib"
-    return is_nonempty(yearly_single) or is_nonempty(monthly_single) or is_tracked_done(year, month, "single")
+    return is_nonempty(resolve_single_grib(datasets_dir, year, month)) or is_tracked_done(year, month, "single")
 
 
 def _pressure_exists(datasets_dir: Path, year: int, month: str) -> bool:
@@ -53,57 +61,47 @@ def _year_status_summary(year: int) -> str:
     datasets_dir = ROOT_DIR / "datasets"
     yearly_single = is_nonempty(datasets_dir / "single_levels" / f"era5_single_{year}.grib")
     done_months = [
-        f"{m:02d}"
-        for m in range(1, 13)
-        if _single_exists(datasets_dir, year, f"{m:02d}") and _pressure_exists(datasets_dir, year, f"{m:02d}")
+        m
+        for m in ALL_MONTHS
+        if _single_exists(datasets_dir, year, m) and _pressure_exists(datasets_dir, year, m)
     ]
     note = " (full-year single GRIB detected — will skip single-level)" if yearly_single else ""
     return f"Complete months for {year}: {', '.join(done_months) if done_months else 'None'}{note}"
 
 
 def download_year_months(year: int, months: list[str], dry_run: bool = False) -> bool:
+    ds_dir = ROOT_DIR / "datasets"
+    y_str = str(year)
+    client = None
     if not dry_run:
         ensure_cdsapi()
         ensure_cds_credentials()
-        from ingest_era5 import ingest_era5_yearly
+        import cdsapi
+        client = cdsapi.Client()
 
-        ingest_era5_yearly(
-            start_year=year,
-            end_year=year,
-            months=months,
-            split_pressure_by_month=True,
-            split_single_by_month=True,
-            dry_run=False,
-        )
-        ds_dir = ROOT_DIR / "datasets"
-        for m in months:
-            if is_nonempty(ds_dir / "single_levels" / f"era5_single_{year}.grib") or is_nonempty(
-                ds_dir / "single_levels" / str(year) / f"era5_single_{year}_{m}.grib"
-            ):
+    print(f"=== Year chunk: {year} ===")
+    for m in months:
+        if _single_exists(ds_dir, year, m):
+            print(f"[skip] single-level {year}-{m} already exists")
+        else:
+            ds_s, req_s = build_era5_request("single", year, [m])
+            sp = ds_dir / "single_levels" / y_str / f"era5_single_{year}_{m}.grib"
+            download_cds_grib(client, ds_s, req_s, sp, dry_run=dry_run)
+            if not dry_run and is_nonempty(sp):
                 mark_downloaded(year, m, "single")
-            if is_nonempty(ds_dir / "pressure_levels" / str(year) / f"era5_pressure_{year}_{m}.grib"):
+
+        if _pressure_exists(ds_dir, year, m):
+            print(f"[skip] pressure-level {year}-{m} already exists")
+        else:
+            ds_p, req_p = build_era5_request("pressure", year, [m])
+            pp = ds_dir / "pressure_levels" / y_str / f"era5_pressure_{year}_{m}.grib"
+            download_cds_grib(client, ds_p, req_p, pp, dry_run=dry_run)
+            if not dry_run and is_nonempty(pp):
                 mark_downloaded(year, m, "pressure")
-        return verify_months(year, months)
 
-    try:
-        from ingest_era5 import ingest_era5_yearly
-
-        ingest_era5_yearly(
-            start_year=year,
-            end_year=year,
-            months=months,
-            split_pressure_by_month=True,
-            split_single_by_month=True,
-            dry_run=True,
-        )
-    except ImportError:
-        for m in months:
-            if _single_exists(ROOT_DIR / "datasets", year, m):
-                print(f"[skip] single-level {year}-{m} already exists")
-            else:
-                print(f"[dry-run] datasets/single_levels/{year}/era5_single_{year}_{m}.grib")
-            print(f"[dry-run] datasets/pressure_levels/{year}/era5_pressure_{year}_{m}.grib")
-    return True
+    if dry_run:
+        return True
+    return verify_months(year, months)
 
 
 def _prompt_month_gui(default_year: int) -> tuple[int, list[str]]:

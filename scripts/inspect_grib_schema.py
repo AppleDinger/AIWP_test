@@ -208,7 +208,7 @@ def validate_and_bridge(
         bridged = bridged.interp(lat=new_lat, lon=new_lon, method="linear")
 
     warnings.append(
-        "Static/forcing fields not in ingest_era5.py (must be attached before model forward): "
+        "Static/forcing fields not in raw ERA5 GRIBs (must be attached before model forward): "
         + ", ".join(STATIC_AND_FORCING_VARS)
     )
 

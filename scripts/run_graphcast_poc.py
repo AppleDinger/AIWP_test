@@ -45,31 +45,16 @@ except ImportError:
     from graphcast import rollout
 
 import inspect_grib_schema as bridge
+from download_common import (
+    FALLBACK_MODELS,
+    GCS_STATS_AND_SAMPLE,
+    download_demo_2day,
+    is_nonempty,
+)
 
 GCS_BUCKET = "dm_graphcast"
-CKPT_NAME = (
-    "GraphCast_small - ERA5 1979-2015 - resolution 1.0 - "
-    "pressure levels 13 - mesh 2to5 - precipitation input and output.npz"
-)
-SAMPLE_NC = "source-era5_date-2022-01-01_res-1.0_levels-13_steps-01.nc"
-
-CDS_SINGLE_VARS = [
-    "10m_u_component_of_wind",
-    "10m_v_component_of_wind",
-    "2m_temperature",
-    "mean_sea_level_pressure",
-    "total_precipitation",
-]
-CDS_PRESSURE_VARS = [
-    "geopotential",
-    "specific_humidity",
-    "temperature",
-    "u_component_of_wind",
-    "v_component_of_wind",
-    "vertical_velocity",
-]
-CDS_LEVELS_13 = [str(lvl) for lvl in bridge.EXPECTED_PRESSURE_LEVELS_HPA]
-ALL_HOURS = [f"{h:02d}:00" for h in range(24)]
+CKPT_NAME = Path(FALLBACK_MODELS[0]).name
+SAMPLE_NC = Path(GCS_STATS_AND_SAMPLE[-1]).name
 
 
 def download_2day_era5(
@@ -82,61 +67,16 @@ def download_2day_era5(
     press_grib: Path | None = None,
 ) -> tuple[Path, Path]:
     """Download 2 global days of 1.0-deg hourly ERA5 from CDS (or reuse cached GRIBs)."""
-    era5_dir.mkdir(parents=True, exist_ok=True)
-    single_path = single_grib or (era5_dir / f"era5_single_{year}_{month}_{day1}_{day2}.grib")
-    press_path = press_grib or (era5_dir / f"era5_pressure_{year}_{month}_{day1}_{day2}.grib")
-
-    need_single = not (single_path.exists() and single_path.stat().st_size > 0)
-    need_press = not (press_path.exists() and press_path.stat().st_size > 0)
-    client = None
-    if need_single or need_press:
-        import cdsapi
-        client = cdsapi.Client()
-
-    if need_single:
-        part = single_path.with_suffix(".grib.part")
-        print(f"[CDS] Downloading 2-day global single-level (1.0 deg) -> {single_path.name}")
-        client.retrieve(
-            "reanalysis-era5-single-levels",
-            {
-                "product_type": ["reanalysis"],
-                "variable": CDS_SINGLE_VARS,
-                "year": [year],
-                "month": [month],
-                "day": [day1, day2],
-                "time": ALL_HOURS,
-                "grid": ["1.0", "1.0"],
-                "data_format": "grib",
-                "download_format": "unarchived",
-            },
-        ).download(str(part))
-        part.replace(single_path)
-    else:
-        print(f"[skip] {single_path}")
-
-    if need_press:
-        part = press_path.with_suffix(".grib.part")
-        print(f"[CDS] Downloading 2-day global pressure-level (1.0 deg) -> {press_path.name}")
-        client.retrieve(
-            "reanalysis-era5-pressure-levels",
-            {
-                "product_type": ["reanalysis"],
-                "variable": CDS_PRESSURE_VARS,
-                "year": [year],
-                "month": [month],
-                "day": [day1, day2],
-                "time": ALL_HOURS,
-                "pressure_level": CDS_LEVELS_13,
-                "grid": ["1.0", "1.0"],
-                "data_format": "grib",
-                "download_format": "unarchived",
-            },
-        ).download(str(part))
-        part.replace(press_path)
-    else:
-        print(f"[skip] {press_path}")
-
-    return single_path, press_path
+    return download_demo_2day(
+        era5_dir,
+        year=year,
+        month=month,
+        day1=day1,
+        day2=day2,
+        single_grib=single_grib,
+        press_grib=press_grib,
+        setup_cds=False,
+    )
 
 
 def _load_gcs_assets(cache_dir: Path):
@@ -146,7 +86,7 @@ def _load_gcs_assets(cache_dir: Path):
     def fetch(remote_subpath: str) -> Path:
         nonlocal fs
         local = cache_dir / Path(remote_subpath).name
-        if not (local.exists() and local.stat().st_size > 0):
+        if not is_nonempty(local):
             if fs is None:
                 import gcsfs
                 fs = gcsfs.GCSFileSystem(token="anon")

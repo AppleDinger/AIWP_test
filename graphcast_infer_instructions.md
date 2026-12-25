@@ -2,8 +2,6 @@
 
 This guide covers running the **2-day ERA5 download + `GraphCast_small` inference & Day-2 verification proof-of-concept (PoC)** on Google Colab free tier (T4 GPU) or Linux/WSL2, as well as the local GRIB schema bridge and HPC Zarr prep plan.
 
-> Note: `scripts/ingest_era5.py` is kept untouched for the full 2017–2026 HPC ingestion job. `scripts/run_graphcast_poc.py` has its own lightweight 2-day global (`1.0°`) CDS downloader built in for Colab.
-
 ## Overview
 
 - [`scripts/run_graphcast_poc.py`](scripts/run_graphcast_poc.py): Downloads 2 global days of `1.0°` hourly ERA5 from CDS (Day 1 input `[12:00, 18:00]` + Day 2 verification truth `[00:00, 06:00, 12:00, 18:00]`), runs DeepMind's official low-resolution checkpoint:
@@ -53,7 +51,7 @@ This guide covers running the **2-day ERA5 download + `GraphCast_small` inferenc
    !python scripts/run_graphcast_poc.py --year 2024 --month 01 --day1 01 --day2 02 --steps 4
    ```
 
-   *(To test without CDS credentials using DeepMind's sample NetCDF, pass `--sample-only`: `python scripts/run_graphcast_poc.py --sample-only --steps 4`. To pass pre-downloaded GRIBs directly without contacting CDS, use `--single-grib` and `--press-grib`. For air-gapped HPC setups, see [download_specs.md](download_specs.md) and `scripts/download_all_offline.py`.)*
+   *(To test without CDS credentials using DeepMind's sample NetCDF, pass `--sample-only`: `python scripts/run_graphcast_poc.py --sample-only --steps 4`. To pass pre-downloaded GRIBs directly without contacting CDS, use `--single-grib` and `--press-grib`. For air-gapped HPC setups, see [download_specs.md](download_specs.md) and `scripts/download_setup_bundle.py`.)*
 
 5. **Cell 4 — Display the 3-panel verification plot (`Predicted` vs. `ERA5 Truth` vs. `Error`):**
 

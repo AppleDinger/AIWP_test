@@ -23,36 +23,19 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from download_common import ROOT_DIR, ensure_cds_credentials, ensure_cdsapi, gui_available, is_nonempty
+from download_common import (
+    ALL_MONTHS,
+    ROOT_DIR,
+    build_era5_request,
+    download_cds_grib,
+    ensure_cds_credentials,
+    ensure_cdsapi,
+    gui_available,
+    is_nonempty,
+)
 from track_era5 import is_tracked_done, mark_downloaded
 
 REQUESTED_LOG = ROOT_DIR / "era5_requested_years.json"
-
-ALL_MONTHS = [f"{m:02d}" for m in range(1, 13)]
-ALL_DAYS = [f"{d:02d}" for d in range(1, 32)]
-ALL_HOURS = [f"{h:02d}:00" for h in range(24)]
-PRESSURE_LEVELS_13 = [
-    "50", "100", "150", "200", "250", "300",
-    "400", "500", "600", "700", "850", "925", "1000",
-]
-SINGLE_VARS = [
-    "10m_u_component_of_wind",
-    "10m_v_component_of_wind",
-    "2m_dewpoint_temperature",
-    "2m_temperature",
-    "mean_sea_level_pressure",
-    "sea_surface_temperature",
-    "surface_pressure",
-    "total_precipitation",
-]
-PRESSURE_VARS = [
-    "geopotential",
-    "specific_humidity",
-    "temperature",
-    "u_component_of_wind",
-    "v_component_of_wind",
-    "vertical_velocity",
-]
 
 
 def _load_requested_years() -> list[int]:
@@ -87,63 +70,30 @@ def _year_summary_lines(datasets_dir: Path) -> str:
     return "\n".join(lines) if lines else "No years requested or downloaded yet."
 
 
-def _build_year_tasks(datasets_dir: Path, year: int) -> list[tuple[str, dict, Path]]:
+def _build_year_tasks(datasets_dir: Path, year: int) -> list[tuple[str, dict, Path, tuple[str, str]]]:
     y_str = str(year)
-    tasks: list[tuple[str, dict, Path]] = []
+    tasks: list[tuple[str, dict, Path, tuple[str, str]]] = []
     full_single = is_nonempty(datasets_dir / "single_levels" / f"era5_single_{year}.grib")
 
     for m in ALL_MONTHS:
         if not full_single and not is_tracked_done(year, m, "single"):
             sp = datasets_dir / "single_levels" / y_str / f"era5_single_{year}_{m}.grib"
             if not is_nonempty(sp):
-                tasks.append((
-                    "reanalysis-era5-single-levels",
-                    {
-                        "product_type": ["reanalysis"],
-                        "variable": SINGLE_VARS,
-                        "year": [y_str],
-                        "month": [m],
-                        "day": ALL_DAYS,
-                        "time": ALL_HOURS,
-                        "data_format": "grib",
-                        "download_format": "unarchived",
-                    },
-                    sp,
-                    ("single", m),
-                ))
+                ds_s, req_s = build_era5_request("single", year, [m])
+                tasks.append((ds_s, req_s, sp, ("single", m)))
 
         pp = datasets_dir / "pressure_levels" / y_str / f"era5_pressure_{year}_{m}.grib"
         if not is_tracked_done(year, m, "pressure") and not is_nonempty(pp):
-            tasks.append((
-                "reanalysis-era5-pressure-levels",
-                {
-                    "product_type": ["reanalysis"],
-                    "variable": PRESSURE_VARS,
-                    "year": [y_str],
-                    "month": [m],
-                    "day": ALL_DAYS,
-                    "time": ALL_HOURS,
-                    "pressure_level": PRESSURE_LEVELS_13,
-                    "data_format": "grib",
-                    "download_format": "unarchived",
-                },
-                pp,
-                ("pressure", m),
-            ))
+            ds_p, req_p = build_era5_request("pressure", year, [m])
+            tasks.append((ds_p, req_p, pp, ("pressure", m)))
     return tasks
 
 
 def _run_one_task(dataset: str, request: dict, dest: Path, year: int, kind: str, month: str) -> Path:
     import cdsapi
 
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    part = dest.with_suffix(".grib.part")
-    client = cdsapi.Client()
-    print(f"[submit] {dest.name}")
-    client.retrieve(dataset, request).download(str(part))
-    part.replace(dest)
-    mark_downloaded(year, month, kind)
-    print(f"[saved] {dest}")
+    if download_cds_grib(cdsapi.Client(), dataset, request, dest, action_label="submit"):
+        mark_downloaded(year, month, kind)
     return dest
 
 
