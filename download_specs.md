@@ -65,6 +65,12 @@ Record these 3 values to select in the GUI dropdowns on your Windows 11 PC:
    ```
    *(Tracking lives in `era5_tracking.json` and `era5_requested_years.json` at the repo root—outside `datasets/`—so `datasets/` can be transferred as-is.)*
 
+5. **Optional — Subsample any older hourly GRIBs to 6-hourly (`00/06/12/18` UTC) to save ~6× space:**
+   ```cmd
+   python scripts\hourly_to_six_hourly.py --in-place path\to\era5_pressure_2017_01.grib
+   ```
+   *(See [`run_model.md`](run_model.md) for `--keep-tp-hourly` and safe non-in-place options.)*
+
 *(All scripts auto-fallback to terminal prompts if no display is available, or pass `--no-gui`.)*
 
 ---
@@ -94,7 +100,7 @@ Record these 3 values to select in the GUI dropdowns on your Windows 11 PC:
    # Non-interactive Slurm / CLI command (supports --stride-days, --num-shards, --shard-id):
    python scripts/run_eval_study.py --range 010117-311217 --days 10 --model operational --batch-size 2
    ```
-   - Auto-detects available GPUs (or runs Slurm array shards) and outputs CSV, JSON summary, static PNG, and offline interactive HTML (`outputs/eval_study_*_interactive.html`).
+   - Auto-detects available GPUs (or runs Slurm array shards) and outputs CSV, JSON summary, static PNG, and offline interactive HTML (`outputs/eval_study_*_interactive.html`). See [`run_model.md`](run_model.md) for full model/evaluation options.
 
 ---
 

@@ -1,6 +1,6 @@
 # GraphCast Inference & Schema Bridge Instructions
 
-This guide covers running the **2-day ERA5 download + `GraphCast_small` inference & Day-2 verification proof-of-concept (PoC)** on Google Colab free tier (T4 GPU) or Linux/WSL2, as well as the local GRIB schema bridge and HPC Zarr prep plan.
+This guide covers running the **2-day ERA5 download + `GraphCast_small` inference & Day-2 verification proof-of-concept (PoC)** on Google Colab free tier (T4 GPU) or Linux/WSL2, as well as the local GRIB schema bridge and HPC Zarr prep plan. For full CLI options across all model and evaluation scripts, see [`run_model.md`](run_model.md).
 
 ## Overview
 
