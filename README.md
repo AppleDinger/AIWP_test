@@ -8,20 +8,114 @@
 >
 > **1. Download Python wheels, GraphCast model(s) (`0` = all), stats, and the 2-day demo dataset first:**
 >
-> ```bash
-> python scripts/download_setup_bundle.py
+> ```cmd
+> python scripts\download_setup_bundle.py
 > ```
 >
 > **2. Download 1-year ERA5 data (monthly single + pressure GRIBs, with deduplication & tracking):**
-> - **Parallel year submitter:** `python scripts/submit_cds_year.py` *(or `--no-gui --year 2017`)*
-> - **One month at a time (200 GB -> 5 TB drive):** `python scripts/download_era5_yearly.py` *(or `--no-gui`)*
-> - **Track Downloaded / Transferred (`era5_tracking.json`, outside `datasets/`):** `python scripts/track_era5.py` *(or `--no-gui --year 2017`)*
+> - **Parallel year submitter:** `python scripts\submit_cds_year.py` *(or `--no-gui --year 2017`)*
+> - **One month at a time (200 GB -> 5 TB drive):** `python scripts\download_era5_yearly.py` *(or `--no-gui`)*
+> - **Track Downloaded / Transferred (`era5_tracking.json`, outside `datasets/`):** `python scripts\track_era5.py` *(or `--no-gui --year 2017`)*
 >
-> **3. Transfer the populated `AIWP_test/` folder to the air-gapped HPC, install offline from `wheelhouse/`, and run the evaluation study (`python scripts/run_eval_study.py`). See [`download_specs.md`](download_specs.md).**
+> **3. Transfer the populated `AIWP_test/` folder to the air-gapped HPC, install offline from `wheelhouse/`, and run the evaluation study (`python scripts\run_eval_study.py`). See [`download_specs.md`](download_specs.md).**
 
 ---
 
-This repository contains the ERA5 reanalysis ingestion pipeline, GRIB-to-GraphCast schema validation bridge, and a low-resolution GraphCast inference proof-of-concept (PoC).
+This repository contains the ERA5 reanalysis download & tracking pipeline, GRIB-to-GraphCast schema validation bridge, GraphCast inference proof-of-concept (PoC), and multi-window evaluation study.
+
+## Setup
+
+Run commands from the repository root (Windows `cmd` is used below; VS Code defaults to `cmd` on Windows).
+
+1. Create and activate a virtual environment:
+
+   Windows (`cmd`):
+
+   ```cmd
+   python -m venv .venv
+   .venv\Scripts\activate.bat
+   ```
+
+   Linux/macOS (`bash`):
+
+   ```bash
+   python -m venv .venv
+   source .venv/bin/activate
+   ```
+
+2. Install the project dependencies:
+
+   ```cmd
+   python -m pip install --upgrade pip
+   python -m pip install -r requirements.txt
+   ```
+
+   On an air-gapped HPC using the pre-downloaded `wheelhouse/`:
+
+   ```bash
+   python -m pip install --no-index --no-deps wheelhouse/*.whl
+   ```
+
+3. For real CDS downloads, configure `~/.cdsapirc` (or `CDSAPI_URL` / `CDSAPI_KEY` in `.env`) and accept the CDS terms for:
+   - `reanalysis-era5-single-levels`
+   - `reanalysis-era5-pressure-levels`
+
+See [download_specs.md](download_specs.md) for the offline HPC setup and ERA5 download workflow, and [graphcast_infer_instructions.md](graphcast_infer_instructions.md) for Colab/Linux GraphCast setup.
+
+## Script Running Commands
+
+Run from the repository root with the virtual environment activated (Windows `cmd` syntax):
+
+1. **Stage 1 — Download offline setup bundle (wheels, GraphCast models, stats & 2-day demo):**
+
+   ```cmd
+   python scripts\download_setup_bundle.py
+   ```
+
+2. **Stage 1 — Download ERA5 monthly GRIBs & track progress:**
+
+   ```cmd
+   python scripts\submit_cds_year.py
+   python scripts\submit_cds_year.py --no-gui --year 2017
+   python scripts\download_era5_yearly.py
+   python scripts\download_era5_yearly.py --no-gui
+   python scripts\track_era5.py
+   python scripts\track_era5.py --no-gui --year 2017
+   python scripts\track_era5.py --sync
+   ```
+
+3. **Validate & bridge a downloaded GRIB pair:**
+
+   ```cmd
+   python scripts\inspect_grib_schema.py --single datasets\single_levels\era5_single_2024.grib --pressure datasets\pressure_levels\2024\era5_pressure_2024_01.grib --target-deg 1.0 --out-nc outputs\bridged_sample_1deg.nc
+   ```
+
+4. **Run the `GraphCast_small` PoC (Colab T4 GPU, Linux/WSL2, or offline HPC):**
+
+   ```cmd
+   python scripts\run_graphcast_poc.py --steps 4
+   ```
+
+   To reuse pre-downloaded GRIBs without contacting CDS (or test with DeepMind's sample NetCDF):
+
+   ```cmd
+   python scripts\run_graphcast_poc.py --single-grib <path_to_single.grib> --press-grib <path_to_pressure.grib> --steps 4
+   python scripts\run_graphcast_poc.py --sample-only --steps 4
+   ```
+
+5. **Stage 2 — Run the multi-window Evaluation Study (Prediction vs ERA5 Truth):**
+
+   ```cmd
+   python scripts\run_eval_study.py
+   python scripts\run_eval_study.py --no-gui
+   python scripts\run_eval_study.py --range 010117-311217 --days 10 --model operational --batch-size 2
+   ```
+
+6. **Run offline schema-bridge smoke tests:**
+
+   ```cmd
+   pytest -q -m "not live"
+   ```
 
 ## Project Structure
 
@@ -44,37 +138,6 @@ graphcast_infer_instructions.md    # GraphCast PoC, schema bridge, and Zarr prep
 requirements.txt                   # Python dependencies for ingestion, GRIB, and tests
 ```
 
-## Setup
-
-Run commands from the repository root.
-
-1. Create and activate a virtual environment:
-
-   ```powershell
-   python -m venv .venv
-   .venv\Scripts\Activate.ps1
-   ```
-
-   On Linux/macOS:
-
-   ```bash
-   python -m venv .venv
-   source .venv/bin/activate
-   ```
-
-2. Install the project dependencies:
-
-   ```bash
-   python -m pip install --upgrade pip
-   python -m pip install -r requirements.txt
-   ```
-
-3. For real CDS downloads, configure `~/.cdsapirc` (or `CDSAPI_URL` / `CDSAPI_KEY` in `.env`) and accept the CDS terms for:
-   - `reanalysis-era5-single-levels`
-   - `reanalysis-era5-pressure-levels`
-
-See [download_specs.md](download_specs.md) for the offline HPC setup and ERA5 download workflow, and [graphcast_infer_instructions.md](graphcast_infer_instructions.md) for Colab/Linux GraphCast setup.
-
 ## ERA5 Dataset Schema (`datasets/`)
 
 ERA5 hourly reanalysis data (default years `2017`–`2026`) is downloaded via `scripts/submit_cds_year.py` (parallel year submitter) or `scripts/download_era5_yearly.py` (month-by-month staging) under `datasets/`:
@@ -92,35 +155,3 @@ ERA5 hourly reanalysis data (default years `2017`–`2026`) is downloaded via `s
 
 - **Idempotent resume & tracking:** Existing non-empty `.grib` files and entries marked downloaded/transferred in `era5_tracking.json` are skipped automatically.
 - **Atomic writes:** Downloads write to `.grib.part` and rename to `.grib` only after completion.
-
-## GraphCast Schema Bridge & Inference PoC
-
-1. **Validate & bridge a downloaded GRIB pair:**
-
-   ```bash
-   python scripts/inspect_grib_schema.py \
-     --single datasets/single_levels/era5_single_2024.grib \
-     --pressure datasets/pressure_levels/2024/era5_pressure_2024_01.grib \
-     --target-deg 1.0 \
-     --out-nc outputs/bridged_sample_1deg.nc
-   ```
-
-2. **Run the `GraphCast_small` PoC (Colab T4 GPU, Linux/WSL2, or offline HPC):**
-
-   ```bash
-   python scripts/run_graphcast_poc.py --steps 4
-   ```
-
-   To reuse pre-downloaded GRIBs without contacting CDS:
-
-   ```bash
-   python scripts/run_graphcast_poc.py --single-grib <path_to_single.grib> --press-grib <path_to_pressure.grib> --steps 4
-   ```
-
-## Running Tests
-
-Run offline schema-bridge smoke tests from the repository root:
-
-```bash
-pytest -q -m "not live"
-```
