@@ -60,17 +60,23 @@ This guide covers running the **2-day ERA5 download + `GraphCast_small` inferenc
    display(Image("outputs/graphcast_poc_t2m.png"))
    ```
 
-## 2. Offline Smoke Test (Local PC)
+## 2. Offline Smoke Test & Schema Validation (Local PC, Windows `cmd`)
 
-```powershell
+```cmd
 python -m venv .venv
-.venv\Scripts\Activate.ps1
+.venv\Scripts\activate.bat
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-pytest -q scripts/test_graphcast_bridge.py
+pytest -q scripts\test_graphcast_bridge.py
 ```
 
-Expected: `3 passed` (verifies ascending `lat`/`lon`/`level`, 13 pressure levels `50..1000` hPa, 6-hour `tp` accumulation, 2-day 6-step window, and rejection of incomplete pressure levels).
+Expected: `4 passed` (verifies ascending `lat`/`lon`/`level`, 13 pressure levels `50..1000` hPa, 6-hour `tp` accumulation, 2-day 6-step window, 6-hourly pressure + hourly single alignment, and rejection of incomplete pressure levels).
+
+To inspect/bridge a downloaded GRIB pair directly:
+
+```cmd
+python scripts\inspect_grib_schema.py --single datasets\single_levels\era5_single_2024.grib --pressure datasets\pressure_levels\2024\era5_pressure_2024_01.grib --target-deg 1.0 --out-nc outputs\bridged_sample_1deg.nc
+```
 
 ## 3. Pass / Fail Criteria
 
@@ -84,7 +90,7 @@ Expected: `3 passed` (verifies ascending `lat`/`lon`/`level`, 13 pressure levels
 Keep `datasets/single_levels/` and `datasets/pressure_levels/` as an **immutable raw archive**. When building `datasets/zarr/era5_graphcast.zarr` on HPC:
 
 1. Open GRIBs with `backend_kwargs={"indexpath": ""}` to avoid parallel `.idx` file collisions.
-2. Subsample instantaneous variables to 6-hourly timestamps (`00:00`, `06:00`, `12:00`, `18:00`).
+2. Pressure-level GRIBs are already downloaded at 6-hourly timestamps (`00:00`, `06:00`, `12:00`, `18:00`); subsample instantaneous single-level variables to the same 6-hourly timestamps.
 3. Compute `total_precipitation_6hr` as the rolling sum of hourly `tp` over `(t - 5h .. t]` *before* subsampling, carrying over `19:00`–`23:00` from the previous month for `00:00` on day 1.
 4. Ensure ascending `lat` (`-90..90`), `lon` (`0..360`), `level` (`50..1000`), and `time`.
 5. Append month-by-month along `time` (`mode="a", append_dim="time"`), and normalize on-the-fly during training rather than overwriting raw units in Zarr.

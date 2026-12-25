@@ -66,22 +66,31 @@ See [download_specs.md](download_specs.md) for the offline HPC setup and ERA5 do
 
 Run from the repository root with the virtual environment activated (Windows `cmd` syntax):
 
-1. **Stage 1 — Download offline setup bundle (wheels, GraphCast models, stats & 2-day demo):**
+1. **Stage 1 — Download offline setup bundle (Linux wheels, GraphCast models, stats & 2-day demo):**
 
    ```cmd
    python scripts\download_setup_bundle.py
+   python scripts\download_setup_bundle.py --models 0 --target-os "Linux x86_64 (HPC)" --python-version 3.11 --jax-target jax[cuda12]
+   python scripts\download_setup_bundle.py --models 1 --dry-run
    ```
 
-2. **Stage 1 — Download ERA5 monthly GRIBs & track progress:**
+2. **Stage 1 — Download ERA5 monthly GRIBs & track progress (hourly single levels + 6-hourly pressure levels):**
 
    ```cmd
+   :: Option A: Submit all missing months for a year concurrently (default --workers 6)
    python scripts\submit_cds_year.py
-   python scripts\submit_cds_year.py --no-gui --year 2017
+   python scripts\submit_cds_year.py --no-gui --year 2017 --workers 6
+   python scripts\submit_cds_year.py --no-gui --year 2017 --dry-run
+
+   :: Option B: Interactive month-by-month downloader (200 GB SSD -> 5 TB drive staging)
    python scripts\download_era5_yearly.py
-   python scripts\download_era5_yearly.py --no-gui
+   python scripts\download_era5_yearly.py --no-gui --dry-run
+
+   :: Track downloaded & transferred months in era5_tracking.json (outside datasets\)
    python scripts\track_era5.py
    python scripts\track_era5.py --no-gui --year 2017
    python scripts\track_era5.py --sync
+   python scripts\track_era5.py --year 2017 --month 02 --kind pressure --transferred
    ```
 
 3. **Validate & bridge a downloaded GRIB pair:**
@@ -93,7 +102,7 @@ Run from the repository root with the virtual environment activated (Windows `cm
 4. **Run the `GraphCast_small` PoC (Colab T4 GPU, Linux/WSL2, or offline HPC):**
 
    ```cmd
-   python scripts\run_graphcast_poc.py --steps 4
+   python scripts\run_graphcast_poc.py --year 2024 --month 01 --day1 01 --day2 02 --steps 4
    ```
 
    To reuse pre-downloaded GRIBs without contacting CDS (or test with DeepMind's sample NetCDF):
@@ -108,13 +117,16 @@ Run from the repository root with the virtual environment activated (Windows `cm
    ```cmd
    python scripts\run_eval_study.py
    python scripts\run_eval_study.py --no-gui
+   python scripts\run_eval_study.py --range 010117-311217 --days 10 --model operational --batch-size 2 --check-only
    python scripts\run_eval_study.py --range 010117-311217 --days 10 --model operational --batch-size 2
    ```
+
+   *(Outputs CSV, JSON summary, static PNG timeseries, and offline interactive HTML `outputs\eval_study_*_interactive.html`. Supports `--stride-days` and Slurm array sharding via `--num-shards` / `--shard-id`.)*
 
 6. **Run offline schema-bridge smoke tests:**
 
    ```cmd
-   pytest -q -m "not live"
+   pytest -q
    ```
 
 ## Project Structure
@@ -153,5 +165,5 @@ ERA5 reanalysis data (default years `2017`–`2026`) is downloaded via `scripts/
 
 ### Key Behavior
 
-- **Idempotent resume & tracking:** Existing non-empty `.grib` files and entries marked downloaded/transferred in `era5_tracking.json` are skipped automatically.
-- **Atomic writes:** Downloads write to `.grib.part` and rename to `.grib` only after completion.
+- **Idempotent resume & tracking:** Existing non-empty `.grib` files (both full-year `era5_single_<YEAR>.grib` and monthly files) and entries marked downloaded/transferred in `era5_tracking.json` are skipped automatically.
+- **Thread-safe atomic writes:** Downloads write to `.grib.part` and rename atomically to `.grib` on completion; concurrent worker updates to `era5_tracking.json` are lock-protected.

@@ -33,31 +33,35 @@ Record these 3 values to select in the GUI dropdowns on your Windows 11 PC:
    ```
 
 2. **Download Python wheelhouse, GraphCast model(s), stats & 2-day demo:**
-   ```bash
-   python scripts/download_setup_bundle.py
+   ```cmd
+   python scripts\download_setup_bundle.py
    ```
    - Opens a GUI with dropdowns for **Target HPC OS/Arch**, **Target HPC Python Version** (`3.10`–`3.13`), **JAX/CUDA Target** (`jax[cuda12]` / `jax[cpu]`), and **GraphCast Model(s)** (`0` = **ALL**).
+   - Non-interactive / dry-run options: `--models 0 --target-os "Linux x86_64 (HPC)" --python-version 3.11 --jax-target jax[cuda12]`, `--force-wheels`, `--dry-run`.
    - Cross-downloads Linux `manylinux` wheels right from Windows 11, skips existing files on reruns, and reports `[PASS] ALL SETUP DOWNLOADS COMPLETE`.
 
-3. **Download ERA5 data for 1 year (Single + Pressure levels, monthly GRIBs):**
+3. **Download ERA5 data for 1 year (hourly single levels + 6-hourly pressure levels, monthly GRIBs):**
    - **Option A — Submit missing monthly requests for a year concurrently (fastest CDS queue):**
-     ```bash
-     python scripts/submit_cds_year.py              # GUI (Institute PC)
-     python scripts/submit_cds_year.py --no-gui --year 2017   # Terminal-only
+     ```cmd
+     python scripts\submit_cds_year.py
+     python scripts\submit_cds_year.py --no-gui --year 2017 --workers 6
+     python scripts\submit_cds_year.py --no-gui --year 2017 --dry-run
      ```
-     Opens a GUI showing **Years Requested / On Disk** and a **Year** dropdown; skips any month already on disk or marked downloaded/transferred in `era5_tracking.json`.
+     Opens a GUI showing **Years Requested / On Disk** and a **Year** dropdown; checks DNS connectivity, skips any month already on disk (including full-year `era5_single_<YEAR>.grib`) or marked downloaded/transferred in `era5_tracking.json`, and updates tracking safely across worker threads.
    - **Option B — Download one month at a time (for 200 GB disk -> 5 TB drive staging):**
-     ```bash
-     python scripts/download_era5_yearly.py         # GUI (Institute PC)
-     python scripts/download_era5_yearly.py --no-gui          # Terminal-only
+     ```cmd
+     python scripts\download_era5_yearly.py
+     python scripts\download_era5_yearly.py --no-gui
+     python scripts\download_era5_yearly.py --no-gui --dry-run
      ```
      Click **Done (0)** when finished.
 
 4. **Track Downloaded & Transferred Months (kept outside `datasets/` in `era5_tracking.json`):**
-   ```bash
-   python scripts/track_era5.py                   # GUI: Year dropdown + Single/Pressure Downloaded & Transferred checkboxes
-   python scripts/track_era5.py --no-gui --year 2017        # Terminal table
-   python scripts/track_era5.py --sync                      # Auto-sync downloaded flags from datasets/
+   ```cmd
+   python scripts\track_era5.py
+   python scripts\track_era5.py --no-gui --year 2017
+   python scripts\track_era5.py --sync
+   python scripts\track_era5.py --year 2017 --month 02 --kind pressure --transferred
    ```
    *(Tracking lives in `era5_tracking.json` and `era5_requested_years.json` at the repo root—outside `datasets/`—so `datasets/` can be transferred as-is.)*
 
@@ -76,7 +80,7 @@ Record these 3 values to select in the GUI dropdowns on your Windows 11 PC:
    ```
 3. **Verify offline:**
    ```bash
-   pytest -q -m "not live"
+   pytest -q
    python scripts/run_graphcast_poc.py --year 2024 --month 01 --day1 01 --day2 02 --steps 4
    ```
 4. **Run multi-day / multi-year Evaluation Study on HPC (Terminal-only / no GUI):**
@@ -84,10 +88,13 @@ Record these 3 values to select in the GUI dropdowns on your Windows 11 PC:
    # Interactive terminal prompts (auto-detects headless HPC, or pass --no-gui):
    python scripts/run_eval_study.py --no-gui
 
-   # Or non-interactive Slurm / CLI command:
+   # Verify all required GRIB/model/stats files exist without running inference:
+   python scripts/run_eval_study.py --range 010117-311217 --days 10 --model operational --check-only
+
+   # Non-interactive Slurm / CLI command (supports --stride-days, --num-shards, --shard-id):
    python scripts/run_eval_study.py --range 010117-311217 --days 10 --model operational --batch-size 2
    ```
-   - Auto-detects available GPUs and outputs CSV, JSON summary, static PNG, and offline interactive HTML (`outputs/eval_study_*_interactive.html`).
+   - Auto-detects available GPUs (or runs Slurm array shards) and outputs CSV, JSON summary, static PNG, and offline interactive HTML (`outputs/eval_study_*_interactive.html`).
 
 ---
 
