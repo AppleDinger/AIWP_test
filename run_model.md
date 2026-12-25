@@ -1,5 +1,7 @@
 # Running Models, Evaluation & Utilities (`AIWP_test`)
 
+Repository: [https://github.com/AppleDinger/AIWP_test](https://github.com/AppleDinger/AIWP_test)
+
 This guide covers running schema validation, the `GraphCast_small` PoC, the multi-window evaluation study, and the GRIB subsampling utility. For downloading wheels, models, and ERA5 data, see [`download_specs.md`](download_specs.md). For Google Colab setup and Zarr training prep, see [`graphcast_infer_instructions.md`](graphcast_infer_instructions.md).
 
 ---

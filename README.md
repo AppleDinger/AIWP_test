@@ -1,5 +1,7 @@
 # ERA5 & GraphCast Workspace (`AIWP_test`)
 
+Repository: [https://github.com/AppleDinger/AIWP_test](https://github.com/AppleDinger/AIWP_test)
+
 An offline-ready pipeline for downloading ERA5 reanalysis data, validating GRIB-to-GraphCast schemas, running `GraphCast_small` PoC forecasts, and evaluating pre-trained GraphCast models (`GraphCast_small` and `GraphCast_operational`) against ERA5 truth on air-gapped HPC clusters.
 
 ## Documentation Guides
@@ -12,7 +14,12 @@ An offline-ready pipeline for downloading ERA5 reanalysis data, validating GRIB-
 
 ## Basic Setup
 
-Run commands from the repository root (VS Code defaults to `cmd` on Windows).
+Clone the repository and run commands from the repository root (VS Code defaults to `cmd` on Windows):
+
+```cmd
+git clone https://github.com/AppleDinger/AIWP_test
+cd AIWP_test
+```
 
 1. **Create and activate a virtual environment:**
 

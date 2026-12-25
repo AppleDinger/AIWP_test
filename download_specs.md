@@ -1,5 +1,7 @@
 # Offline HPC Download & Transfer Specification (`AIWP_test`)
 
+Repository: [https://github.com/AppleDinger/AIWP_test](https://github.com/AppleDinger/AIWP_test)
+
 Workflow: **Step 0** checks the HPC's OS, Python, and CUDA versions. **Stage 1** runs on your internet-connected **Windows 11 / Institute PC** to cross-download the Linux wheels, models, and ERA5 data into `AIWP_test/`. **Stage 2** transfers `AIWP_test/` to the **air-gapped HPC**.
 
 ---

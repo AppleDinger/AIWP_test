@@ -1,5 +1,7 @@
 # GraphCast Inference & Schema Bridge Instructions
 
+Repository: [https://github.com/AppleDinger/AIWP_test](https://github.com/AppleDinger/AIWP_test)
+
 This guide covers running the **2-day ERA5 download + `GraphCast_small` inference & Day-2 verification proof-of-concept (PoC)** on Google Colab free tier (T4 GPU) or Linux/WSL2, as well as the local GRIB schema bridge and HPC Zarr prep plan. For full CLI options across all model and evaluation scripts, see [`run_model.md`](run_model.md).
 
 ## Overview
@@ -17,7 +19,7 @@ This guide covers running the **2-day ERA5 download + `GraphCast_small` inferenc
 2. **Cell 1 — Clone/open your repo and install dependencies:**
 
    ```bash
-   !git clone <YOUR_REPO_URL> AIWP_test
+   !git clone https://github.com/AppleDinger/AIWP_test AIWP_test
    %cd AIWP_test
    !pip install -q --upgrade pip
    !pip install -q -r requirements.txt
