@@ -167,3 +167,36 @@ ERA5 reanalysis data (default years `2017`–`2026`) is downloaded via `scripts/
 
 - **Idempotent resume & tracking:** Existing non-empty `.grib` files (both full-year `era5_single_<YEAR>.grib` and monthly files) and entries marked downloaded/transferred in `era5_tracking.json` are skipped automatically.
 - **Thread-safe atomic writes:** Downloads write to `.grib.part` and rename atomically to `.grib` on completion; concurrent worker updates to `era5_tracking.json` are lock-protected.
+
+## Models, Inputs & Outputs
+
+### Supported Pre-trained GraphCast Checkpoints (`outputs/gc_cache/`)
+
+Downloaded from DeepMind's public GCS bucket (`gs://dm_graphcast/params/`) via `scripts/download_setup_bundle.py`:
+
+| Model | Pre-training Data | Resolution | Pressure Levels | Mesh | Precipitation Mode | Used In |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **`GraphCast_small`** | ERA5 (`1979–2015`) | `1.0°` (`181 × 360`) | `13` (`50..1000` hPa) | `2to5` | Input & Output | `run_graphcast_poc.py`, `run_eval_study.py --model small` |
+| **`GraphCast_operational`** | ERA5 + ECMWF HRES (`1979–2021`) | `0.25°` (`721 × 1440`) | `13` (`50..1000` hPa) | `2to6` | Output only | `run_eval_study.py --model operational` *(default)* |
+| **`GraphCast`** | ERA5 (`1979–2017`) | `0.25°` (`721 × 1440`) | `37` | `2to6` | Input & Output | Available via `download_setup_bundle.py` *(requires 37-level data)* |
+
+> **Note:** The ERA5 downloader fetches the **13 GraphCast pressure levels** (`50..1000` hPa), which directly match `GraphCast_small` (`1.0°`, downsampled via `inspect_grib_schema.py`) and `GraphCast_operational` (`0.25°` native).
+
+### Model Inputs, Static Fields & Forcings
+
+All models take **2 consecutive 6-hourly atmospheric states** (`[t - 6h, t]`, relative times `[-6h, 0h]`) normalized with DeepMind's `InputsAndResiduals` stats (`mean_by_level.nc`, `stddev_by_level.nc`, `diffs_stddev_by_level.nc`):
+
+- **Surface / single-level inputs (`SINGLE_VAR_MAP`):** `2m_temperature` (`t2m`), `10m_u_component_of_wind` (`u10`), `10m_v_component_of_wind` (`v10`), `mean_sea_level_pressure` (`msl`), and `total_precipitation_6hr` (6-hour accumulated `tp` over `(t - 5h .. t]`, used as input & output in `GraphCast_small`/`GraphCast`, and output/target only in `GraphCast_operational`).
+  *(Additional single-level ERA5 variables `2m_dewpoint_temperature`, `surface_pressure`, and `sea_surface_temperature` are also archived in `datasets/` for fine-tuning/experiments.)*
+- **Pressure-level inputs (`PRESSURE_VAR_MAP`, 13 levels):** `geopotential` (`z`), `specific_humidity` (`q`), `temperature` (`t`), `u_component_of_wind` (`u`), `v_component_of_wind` (`v`), `vertical_velocity` (`w`).
+- **Static fields (from DeepMind's template, interpolated to `0.25°` for `operational`):** `geopotential_at_surface`, `land_sea_mask`.
+- **Dynamic forcing (computed per timestep for inputs and rollout targets via `data_utils.add_tisr_var`):** `toa_incident_solar_radiation`.
+
+### Model Outputs & Workspace Features
+
+- **Autoregressive rollout (`+6h` per step):** Runs in `bfloat16` (`Bfloat16Cast`) with `gradient_checkpointing=True` via `rollout.chunked_prediction`, predicting all 5 surface variables and 6 pressure-level variables across all 13 levels at `+06h`, `+12h`, ... up to `lead_steps × 6h`.
+- **Single-case PoC (`scripts/run_graphcast_poc.py`):** Writes `outputs/graphcast_poc_pred.nc`, prints `+06h`–`+24h` RMSE (`t2m`, `msl`, `z500`) against Day-2 ERA5, and plots a 3-panel comparison (`outputs/graphcast_poc_t2m.png`).
+- **Multi-window Evaluation Study (`scripts/run_eval_study.py`):**
+  - Supports multi-GPU auto-sharding, Slurm array sharding (`--num-shards`, `--shard-id`), batched GPU inference (`--batch-size`), and pre-flight file checks (`--check-only`).
+  - Produces per-step metrics (`eval_study_<range>_results.csv`), aggregated summary (`eval_study_<range>_summary.json`) across `t2m_C`, `msl_hPa`, `z500`, `wind10m_ms`, and `tp6h_mm` (RMSE, MAE, bias, global means), static PNG (`eval_study_<range>_timeseries.png`), and a self-contained offline interactive HTML viewer (`eval_study_<range>_interactive.html` with smoothing, window cropping, and RMSE threshold highlighting).
+- **Offline & Cross-OS Workflow:** GUI + `--no-gui` terminal modes across Stage 1/2 tools, cross-platform Linux `manylinux` wheelhouse building on Windows 11, DNS/credential checks, and external download/transfer state tracking (`era5_tracking.json`, `era5_requested_years.json`).
