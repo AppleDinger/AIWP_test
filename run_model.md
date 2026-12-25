@@ -31,13 +31,13 @@ Windows (`cmd`) / Linux (`bash`):
 pytest -q
 ```
 
-Expected: `4 passed` (`scripts/test_graphcast_bridge.py`).
+Expected: `5 passed` (`scripts/test_graphcast_bridge.py`).
 
 ---
 
 ## 2. Subsample Existing Hourly GRIBs to 6-Hourly (Optional One-Off Utility)
 
-New pressure-level downloads from `submit_cds_year.py` and `download_era5_yearly.py` already fetch 6-hourly (`00:00`, `06:00`, `12:00`, `18:00` UTC). If you already have **hourly** `.grib` files on disk, use `scripts/hourly_to_six_hourly.py` to shrink them by ~6× without re-downloading:
+New downloads from `submit_cds_year.py` and `download_era5_yearly.py` already fetch **6-hourly** (`00:00`, `06:00`, `12:00`, `18:00` UTC) for both single and pressure levels. If you already have older **hourly** `.grib` files on disk, use `scripts/hourly_to_six_hourly.py` to shrink them by ~6× without re-downloading:
 
 Windows (`cmd`):
 ```cmd

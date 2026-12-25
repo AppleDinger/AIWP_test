@@ -42,7 +42,7 @@ Record these 3 values to select in the GUI dropdowns on your Windows 11 PC:
    - Non-interactive / dry-run options: `--models 0 --target-os "Linux x86_64 (HPC)" --python-version 3.11 --jax-target jax[cuda12]`, `--force-wheels`, `--dry-run`.
    - Cross-downloads Linux `manylinux` wheels right from Windows 11, skips existing files on reruns, and reports `[PASS] ALL SETUP DOWNLOADS COMPLETE`.
 
-3. **Download ERA5 data for 1 year (hourly single levels + 6-hourly pressure levels, monthly GRIBs):**
+3. **Download ERA5 data for 1 year (6-hourly single levels + 6-hourly pressure levels, monthly GRIBs):**
    - **Option A — Submit missing monthly requests for a year concurrently (fastest CDS queue):**
      ```cmd
      python scripts\submit_cds_year.py
@@ -114,5 +114,5 @@ Record these 3 values to select in the GUI dropdowns on your Windows 11 PC:
   - Stats & template: `diffs_stddev_by_level.nc`, `mean_by_level.nc`, `stddev_by_level.nc`, `source-era5_date-2022-01-01_res-1.0_levels-13_steps-01.nc`
 - **`outputs/gc_cache/era5_2day/` (from CDS)**: `era5_single_2024_01_01_02.grib`, `era5_pressure_2024_01_01_02.grib`
 - **`datasets/` (from CDS, 1-year study, monthly GRIBs)**:
-  - `datasets/single_levels/<YEAR>/era5_single_<YEAR>_<MM>.grib` *(or `datasets/single_levels/era5_single_<YEAR>.grib` if full-year already downloaded)* — `10u`, `10v`, `2d`, `2t`, `msl`, `sst`, `sp`, `tp`, hourly (`00:00`–`23:00` UTC for 6h `tp` accumulation)
+  - `datasets/single_levels/<YEAR>/era5_single_<YEAR>_<MM>.grib` *(or `datasets/single_levels/era5_single_<YEAR>.grib` if full-year already downloaded)* — `10u`, `10v`, `2d`, `2t`, `msl`, `sst`, `sp`, `tp`, 6-hourly (`00:00`, `06:00`, `12:00`, `18:00` UTC; ~6× smaller, exact inputs for `GraphCast_operational`)
   - `datasets/pressure_levels/<YEAR>/era5_pressure_<YEAR>_<MM>.grib` — `z`, `q`, `t`, `u`, `v`, `w`, 13 levels `50..1000` hPa, 6-hourly (`00:00`, `06:00`, `12:00`, `18:00` UTC)

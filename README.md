@@ -115,10 +115,12 @@ All models take **2 consecutive 6-hourly atmospheric states** (`[t - 6h, t]`, re
 
 ## ERA5 Dataset Schema (`datasets/`)
 
-ERA5 data (`2017`–`2026`) is stored under `datasets/`:
+ERA5 data (`2017`–`2026`) is downloaded at **6-hourly** resolution (`00:00`, `06:00`, `12:00`, `18:00` UTC — ~6× smaller than hourly) under `datasets/`:
 
-- Single levels (**hourly**, `00:00`–`23:00` UTC so `total_precipitation_6hr` can sum 6 hourly `tp` steps): `datasets/single_levels/<YEAR>/era5_single_<YEAR>_<MM>.grib` *(or `datasets/single_levels/era5_single_<YEAR>.grib`)*
-- Pressure levels (**6-hourly**, `00:00`, `06:00`, `12:00`, `18:00` UTC — ~75% smaller total dataset): `datasets/pressure_levels/<YEAR>/era5_pressure_<YEAR>_<MM>.grib`
+- Single levels: `datasets/single_levels/<YEAR>/era5_single_<YEAR>_<MM>.grib` *(or `datasets/single_levels/era5_single_<YEAR>.grib`)*
+- Pressure levels: `datasets/pressure_levels/<YEAR>/era5_pressure_<YEAR>_<MM>.grib`
+
+*(Note: The 2-day PoC demo in `outputs/gc_cache/era5_2day/` keeps hourly single-level data so `GraphCast_small` computes exact 6-hour `tp` sums; `GraphCast_operational` uses precipitation as output-only so 6-hourly single-level inputs are exact.)*
 
 ### Included Variables and Levels
 

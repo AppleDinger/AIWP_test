@@ -72,7 +72,7 @@ python -m pip install -r requirements.txt
 pytest -q scripts\test_graphcast_bridge.py
 ```
 
-Expected: `4 passed` (verifies ascending `lat`/`lon`/`level`, 13 pressure levels `50..1000` hPa, 6-hour `tp` accumulation, 2-day 6-step window, 6-hourly pressure + hourly single alignment, and rejection of incomplete pressure levels).
+Expected: `5 passed` (verifies ascending `lat`/`lon`/`level`, 13 pressure levels `50..1000` hPa, 6-hour `tp` accumulation, 2-day 6-step window, 6-hourly alignment, and rejection of incomplete pressure levels).
 
 To inspect/bridge a downloaded GRIB pair directly:
 

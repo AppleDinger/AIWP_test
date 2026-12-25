@@ -61,12 +61,30 @@ class ValidationReport:
 
 
 def open_grib_no_idx(path: Path) -> xr.Dataset:
-    """Open a GRIB file with cfgrib without writing .idx sidecar files."""
-    return xr.open_dataset(
-        path,
-        engine="cfgrib",
-        backend_kwargs={"indexpath": ""},
-    )
+    """Open a GRIB file with cfgrib without writing .idx sidecar files.
+
+    CDS ERA5 single-level GRIBs mix instantaneous fields (step=0) with accumulated
+    `tp` (step>0), which cfgrib splits into multiple hypercubes; merge them along
+    `valid_time` so `tp` is always preserved.
+    """
+    import cfgrib
+
+    dss = cfgrib.open_datasets(str(path), backend_kwargs={"indexpath": ""})
+    if len(dss) == 1:
+        return dss[0]
+
+    parts: list[xr.Dataset] = []
+    for ds in dss:
+        if "step" in ds.dims and "valid_time" in ds.coords:
+            ds = ds.stack(_vt=("time", "step")).reset_index("_vt", drop=True)
+            vt = ds["valid_time"].values
+            ds = ds.drop_vars([c for c in ("time", "step", "valid_time") if c in ds.coords])
+            ds = ds.assign_coords(_vt=vt).rename({"_vt": "time"})
+            ds = ds.sel(time=~np.isnat(ds["time"].values)).sortby("time").transpose("time", ...)
+        else:
+            ds = ds.drop_vars([c for c in ("step", "valid_time") if c in ds.coords])
+        parts.append(ds)
+    return xr.merge(parts, compat="override")
 
 
 def _normalize_coords(ds: xr.Dataset) -> xr.Dataset:

@@ -6,9 +6,9 @@ import xarray as xr
 import inspect_grib_schema as bridge
 
 
-def _make_synthetic_era5(include_all_levels: bool = True, pressure_step_hours: int = 1):
+def _make_synthetic_era5(include_all_levels: bool = True, pressure_step_hours: int = 1, single_step_hours: int = 1):
     times_s = np.array(
-        [np.datetime64("2024-01-01T00:00:00") + np.timedelta64(h, "h") for h in range(48)],
+        [np.datetime64("2024-01-01T00:00:00") + np.timedelta64(h, "h") for h in range(0, 48, single_step_hours)],
         dtype="datetime64[ns]",
     )
     times_p = np.array(
@@ -90,6 +90,20 @@ def test_bridge_6hourly_pressure_with_hourly_single():
     assert bridged is not None
     assert bridged.sizes["time"] == 6
     assert np.allclose(bridged["total_precipitation_6hr"].values, 0.006)
+
+
+def test_bridge_6hourly_single_and_pressure():
+    ds_s, ds_p = _make_synthetic_era5(include_all_levels=True, pressure_step_hours=6, single_step_hours=6)
+    bridged, report = bridge.validate_and_bridge(
+        ds_s,
+        ds_p,
+        init_time=np.datetime64("2024-01-01T18:00:00"),
+        lead_steps=4,
+    )
+    assert report.ok, report.errors
+    assert bridged is not None
+    assert bridged.sizes["time"] == 6
+    assert any("Falling back to 1-step tp" in w for w in report.warnings)
 
 
 def test_bridge_fails_on_missing_pressure_levels():

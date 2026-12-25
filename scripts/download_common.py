@@ -205,18 +205,17 @@ def build_era5_request(
     grid: list[str] | None = None,
     variables: list[str] | None = None,
 ) -> tuple[str, dict]:
-    """Build (cds_dataset_name, request_payload) for ERA5 single (hourly) or pressure (6-hourly)."""
+    """Build (cds_dataset_name, request_payload) for 6-hourly ERA5 single or pressure levels."""
     if kind not in ("single", "pressure"):
         raise ValueError(f"Unknown ERA5 kind: {kind!r}")
 
-    default_hours = ALL_HOURS if kind == "single" else HOURS_6H
     req: dict = {
         "product_type": ["reanalysis"],
         "variable": variables if variables is not None else (SINGLE_VARS if kind == "single" else PRESSURE_VARS),
         "year": [str(year)],
         "month": months,
         "day": days if days is not None else ALL_DAYS,
-        "time": hours if hours is not None else default_hours,
+        "time": hours if hours is not None else HOURS_6H,
         "data_format": "grib",
         "download_format": "unarchived",
     }
@@ -285,7 +284,13 @@ def download_demo_2day(
         client = cdsapi.Client()
 
     ds_s, req_s = build_era5_request(
-        "single", year, [month], days=[day1, day2], grid=["1.0", "1.0"], variables=DEMO_SINGLE_VARS
+        "single",
+        year,
+        [month],
+        days=[day1, day2],
+        hours=ALL_HOURS,
+        grid=["1.0", "1.0"],
+        variables=DEMO_SINGLE_VARS,
     )
     download_cds_grib(client, ds_s, req_s, single_path, dry_run=dry_run)
 
