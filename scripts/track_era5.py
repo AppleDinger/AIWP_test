@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -23,6 +24,7 @@ from download_common import ALL_MONTHS, ROOT_DIR, gui_available, is_nonempty
 
 TRACKING_FILE = ROOT_DIR / "era5_tracking.json"
 YEARS = [str(y) for y in range(2017, 2027)]
+_TRACKING_LOCK = threading.Lock()
 
 
 def _empty_month() -> dict[str, bool]:
@@ -44,17 +46,20 @@ def load_tracking(path: Path = TRACKING_FILE) -> dict:
 
 
 def save_tracking(data: dict, path: Path = TRACKING_FILE) -> None:
-    path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp.replace(path)
 
 
 def mark_downloaded(year: int | str, month: str, kind: str, path: Path = TRACKING_FILE) -> None:
     """Automatically mark `single_downloaded` or `pressure_downloaded` True."""
-    data = load_tracking(path)
-    y_str = str(year)
-    y_dict = data.setdefault(y_str, {})
-    m_dict = y_dict.setdefault(month, _empty_month())
-    m_dict[f"{kind}_downloaded"] = True
-    save_tracking(data, path)
+    with _TRACKING_LOCK:
+        data = load_tracking(path)
+        y_str = str(year)
+        y_dict = data.setdefault(y_str, {})
+        m_dict = y_dict.setdefault(month, _empty_month())
+        m_dict[f"{kind}_downloaded"] = True
+        save_tracking(data, path)
 
 
 def is_tracked_done(year: int | str, month: str, kind: str, path: Path = TRACKING_FILE) -> bool:

@@ -32,6 +32,7 @@ GCS_STATS_AND_SAMPLE = [
 ALL_MONTHS = [f"{m:02d}" for m in range(1, 13)]
 ALL_DAYS = [f"{d:02d}" for d in range(1, 32)]
 ALL_HOURS = [f"{h:02d}:00" for h in range(24)]
+HOURS_6H = ["00:00", "06:00", "12:00", "18:00"]
 PRESSURE_LEVELS_13 = [
     "50", "100", "150", "200", "250", "300",
     "400", "500", "600", "700", "850", "925", "1000",
@@ -204,17 +205,18 @@ def build_era5_request(
     grid: list[str] | None = None,
     variables: list[str] | None = None,
 ) -> tuple[str, dict]:
-    """Build (cds_dataset_name, request_payload) for ERA5 single or pressure levels."""
+    """Build (cds_dataset_name, request_payload) for ERA5 single (hourly) or pressure (6-hourly)."""
     if kind not in ("single", "pressure"):
         raise ValueError(f"Unknown ERA5 kind: {kind!r}")
 
+    default_hours = ALL_HOURS if kind == "single" else HOURS_6H
     req: dict = {
         "product_type": ["reanalysis"],
         "variable": variables if variables is not None else (SINGLE_VARS if kind == "single" else PRESSURE_VARS),
         "year": [str(year)],
         "month": months,
         "day": days if days is not None else ALL_DAYS,
-        "time": hours if hours is not None else ALL_HOURS,
+        "time": hours if hours is not None else default_hours,
         "data_format": "grib",
         "download_format": "unarchived",
     }

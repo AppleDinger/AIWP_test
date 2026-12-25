@@ -140,10 +140,10 @@ requirements.txt                   # Python dependencies for ingestion, GRIB, an
 
 ## ERA5 Dataset Schema (`datasets/`)
 
-ERA5 hourly reanalysis data (default years `2017`–`2026`) is downloaded via `scripts/submit_cds_year.py` (parallel year submitter) or `scripts/download_era5_yearly.py` (month-by-month staging) under `datasets/`:
+ERA5 reanalysis data (default years `2017`–`2026`) is downloaded via `scripts/submit_cds_year.py` (parallel year submitter) or `scripts/download_era5_yearly.py` (month-by-month staging) under `datasets/`:
 
-- Single levels: `datasets/single_levels/<YEAR>/era5_single_<YEAR>_<MM>.grib` *(or `datasets/single_levels/era5_single_<YEAR>.grib`)*
-- Pressure levels: `datasets/pressure_levels/<YEAR>/era5_pressure_<YEAR>_<MM>.grib`
+- Single levels (**hourly**, `00:00`–`23:00` UTC so `total_precipitation_6hr` can sum 6 hourly `tp` steps): `datasets/single_levels/<YEAR>/era5_single_<YEAR>_<MM>.grib` *(or `datasets/single_levels/era5_single_<YEAR>.grib`)*
+- Pressure levels (**6-hourly**, `00:00`, `06:00`, `12:00`, `18:00` UTC — ~75% smaller total dataset): `datasets/pressure_levels/<YEAR>/era5_pressure_<YEAR>_<MM>.grib`
 
 ### Included Variables and Levels
 

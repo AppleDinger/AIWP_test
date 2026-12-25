@@ -4,7 +4,7 @@ This guide covers running the **2-day ERA5 download + `GraphCast_small` inferenc
 
 ## Overview
 
-- [`scripts/run_graphcast_poc.py`](scripts/run_graphcast_poc.py): Downloads 2 global days of `1.0°` hourly ERA5 from CDS (Day 1 input `[12:00, 18:00]` + Day 2 verification truth `[00:00, 06:00, 12:00, 18:00]`), runs DeepMind's official low-resolution checkpoint:
+- [`scripts/run_graphcast_poc.py`](scripts/run_graphcast_poc.py): Downloads 2 global days of `1.0°` ERA5 from CDS (hourly single levels for 6h `tp` lookback + 6-hourly `00/06/12/18` pressure levels; Day 1 input `[12:00, 18:00]` + Day 2 verification truth `[00:00, 06:00, 12:00, 18:00]`), runs DeepMind's official low-resolution checkpoint:
   `GraphCast_small - ERA5 1979-2015 - resolution 1.0 - pressure levels 13 - mesh 2to5 - precipitation input and output.npz`
   for 4 steps (`+24h`), prints per-step RMSE vs. Day 2 ERA5, and writes `outputs/graphcast_poc_pred.nc` and `outputs/graphcast_poc_t2m.png`.
 - [`scripts/inspect_grib_schema.py`](scripts/inspect_grib_schema.py): Validates single-level and pressure-level ERA5 GRIB files (`xarray` + `cfgrib`), normalizes coordinate names/ordering, computes 6-hour `total_precipitation_6hr` from hourly `tp`, and checks `[t - 6h, t]` + lead-step alignment.

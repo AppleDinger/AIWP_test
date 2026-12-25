@@ -6,9 +6,13 @@ import xarray as xr
 import inspect_grib_schema as bridge
 
 
-def _make_synthetic_era5(include_all_levels: bool = True):
-    times = np.array(
+def _make_synthetic_era5(include_all_levels: bool = True, pressure_step_hours: int = 1):
+    times_s = np.array(
         [np.datetime64("2024-01-01T00:00:00") + np.timedelta64(h, "h") for h in range(48)],
+        dtype="datetime64[ns]",
+    )
+    times_p = np.array(
+        [np.datetime64("2024-01-01T00:00:00") + np.timedelta64(h, "h") for h in range(0, 48, pressure_step_hours)],
         dtype="datetime64[ns]",
     )
     lat = np.linspace(90.0, -90.0, 19)  # descending, like raw ERA5 GRIB
@@ -20,25 +24,25 @@ def _make_synthetic_era5(include_all_levels: bool = True):
     )
 
     s_data = {
-        "t2m": (("time", "latitude", "longitude"), np.full((len(times), len(lat), len(lon)), 290.0)),
-        "u10": (("time", "latitude", "longitude"), np.ones((len(times), len(lat), len(lon)))),
-        "v10": (("time", "latitude", "longitude"), np.zeros((len(times), len(lat), len(lon)))),
-        "msl": (("time", "latitude", "longitude"), np.full((len(times), len(lat), len(lon)), 101325.0)),
-        "tp": (("time", "latitude", "longitude"), np.full((len(times), len(lat), len(lon)), 0.001)),
+        "t2m": (("time", "latitude", "longitude"), np.full((len(times_s), len(lat), len(lon)), 290.0)),
+        "u10": (("time", "latitude", "longitude"), np.ones((len(times_s), len(lat), len(lon)))),
+        "v10": (("time", "latitude", "longitude"), np.zeros((len(times_s), len(lat), len(lon)))),
+        "msl": (("time", "latitude", "longitude"), np.full((len(times_s), len(lat), len(lon)), 101325.0)),
+        "tp": (("time", "latitude", "longitude"), np.full((len(times_s), len(lat), len(lon)), 0.001)),
     }
     ds_single = xr.Dataset(
         s_data,
-        coords={"time": times, "latitude": lat, "longitude": lon},
+        coords={"time": times_s, "latitude": lat, "longitude": lon},
     )
 
-    p_shape = (len(times), len(levels), len(lat), len(lon))
+    p_shape = (len(times_p), len(levels), len(lat), len(lon))
     p_data = {
         var: (("time", "isobaricInhPa", "latitude", "longitude"), np.ones(p_shape))
         for var in bridge.PRESSURE_VAR_MAP
     }
     ds_pressure = xr.Dataset(
         p_data,
-        coords={"time": times, "isobaricInhPa": levels, "latitude": lat, "longitude": lon},
+        coords={"time": times_p, "isobaricInhPa": levels, "latitude": lat, "longitude": lon},
     )
     return ds_single, ds_pressure
 
@@ -62,6 +66,20 @@ def test_bridge_validates_and_computes_6h_tp():
 
 def test_bridge_2day_6step_window():
     ds_s, ds_p = _make_synthetic_era5(include_all_levels=True)
+    bridged, report = bridge.validate_and_bridge(
+        ds_s,
+        ds_p,
+        init_time=np.datetime64("2024-01-01T18:00:00"),
+        lead_steps=4,
+    )
+    assert report.ok, report.errors
+    assert bridged is not None
+    assert bridged.sizes["time"] == 6
+    assert np.allclose(bridged["total_precipitation_6hr"].values, 0.006)
+
+
+def test_bridge_6hourly_pressure_with_hourly_single():
+    ds_s, ds_p = _make_synthetic_era5(include_all_levels=True, pressure_step_hours=6)
     bridged, report = bridge.validate_and_bridge(
         ds_s,
         ds_p,

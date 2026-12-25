@@ -99,5 +99,5 @@ Record these 3 values to select in the GUI dropdowns on your Windows 11 PC:
   - Stats & template: `diffs_stddev_by_level.nc`, `mean_by_level.nc`, `stddev_by_level.nc`, `source-era5_date-2022-01-01_res-1.0_levels-13_steps-01.nc`
 - **`outputs/gc_cache/era5_2day/` (from CDS)**: `era5_single_2024_01_01_02.grib`, `era5_pressure_2024_01_01_02.grib`
 - **`datasets/` (from CDS, 1-year study, monthly GRIBs)**:
-  - `datasets/single_levels/<YEAR>/era5_single_<YEAR>_<MM>.grib` *(or `datasets/single_levels/era5_single_<YEAR>.grib` if full-year already downloaded)* — `10u`, `10v`, `2d`, `2t`, `msl`, `sst`, `sp`, `tp`, hourly
-  - `datasets/pressure_levels/<YEAR>/era5_pressure_<YEAR>_<MM>.grib` — `z`, `q`, `t`, `u`, `v`, `w`, 13 levels `50..1000` hPa, hourly
+  - `datasets/single_levels/<YEAR>/era5_single_<YEAR>_<MM>.grib` *(or `datasets/single_levels/era5_single_<YEAR>.grib` if full-year already downloaded)* — `10u`, `10v`, `2d`, `2t`, `msl`, `sst`, `sp`, `tp`, hourly (`00:00`–`23:00` UTC for 6h `tp` accumulation)
+  - `datasets/pressure_levels/<YEAR>/era5_pressure_<YEAR>_<MM>.grib` — `z`, `q`, `t`, `u`, `v`, `w`, 13 levels `50..1000` hPa, 6-hourly (`00:00`, `06:00`, `12:00`, `18:00` UTC)
