@@ -7,6 +7,7 @@ An offline-ready pipeline for downloading ERA5 reanalysis data, validating GRIB-
 ## Documentation Guides
 
 - **Download & Offline HPC Transfer:** [`download_specs.md`](download_specs.md) — Institute PC wheelhouse, GraphCast models, monthly/parallel ERA5 CDS downloads, `era5_tracking.json` tracker, and HPC transfer steps.
+- **HPC Execution & Outputs:** [`hpc_instructions.md`](hpc_instructions.md) — air-gapped HPC setup (`/home/user/vssamy/model_2026`), offline wheel install, Slurm batch job, and output storage.
 - **Running Models, Evaluation & Utilities:** [`run_model.md`](run_model.md) — running tests, subsampling hourly GRIBs to 6-hourly, schema validation, `GraphCast_small` PoC, and `run_eval_study.py`.
 - **Google Colab & Zarr Prep:** [`graphcast_infer_instructions.md`](graphcast_infer_instructions.md) — Colab T4 GPU notebook walkthrough, Zarr conversion plan, and NOAA reference notes.
 

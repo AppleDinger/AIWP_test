@@ -28,6 +28,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import matplotlib
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import xarray as xr
@@ -360,7 +362,33 @@ resetCrop();
 </html>
 """
     html_path.write_text(html_content, encoding="utf-8")
-    print(f"[DONE] Saved:\n  - {csv_path}\n  - {json_path}\n  - {png_path}\n  - {html_path}")
+
+    # Terminal glimpse for headless HPC monitoring
+    print(f"\n=== Evaluation Summary ({tag}) ===")
+    print(f"{'Variable':<12} | {'Steps':>5} | {'Mean RMSE':>10} | {'Mean MAE':>10} | {'Mean Bias':>10}")
+    print("-" * 59)
+    for var, stats in summary.items():
+        print(
+            f"{var:<12} | {stats['count']:>5} | {stats['mean_rmse']:>10.4f} | "
+            f"{stats['mean_mae']:>10.4f} | {stats['mean_bias']:>10.4f}"
+        )
+
+    lead_hours = sorted({int(r["lead_hours"]) for r in rows})
+    if lead_hours:
+        sample_leads = sorted({lead_hours[0], lead_hours[len(lead_hours) // 2], lead_hours[-1]})
+        glimpse_vars = [v for v in ("t2m_C", "msl_hPa", "z500") if v in summary]
+        if glimpse_vars:
+            print("\nLead-time RMSE glimpse:")
+            for lh in sample_leads:
+                parts = []
+                for var in glimpse_vars:
+                    vals = [r["rmse"] for r in rows if r["variable"] == var and int(r["lead_hours"]) == lh]
+                    if vals:
+                        parts.append(f"{var}={np.mean(vals):.3f}")
+                if parts:
+                    print(f"  +{lh:03d}h: " + " | ".join(parts))
+
+    print(f"\n[DONE] Saved:\n  - {csv_path}\n  - {json_path}\n  - {png_path}\n  - {html_path}")
 
 
 def run_study(
@@ -762,6 +790,10 @@ def main() -> int:
     parser.add_argument("--check-only", action="store_true", help="Only verify required files exist without running inference")
     parser.add_argument("--no-gui", action="store_true", help="Force terminal prompts instead of GUI")
     args = parser.parse_args()
+
+    if args.datasets_dir == Path("datasets") and not args.datasets_dir.exists() and Path("datasets_2026").exists():
+        args.datasets_dir = Path("datasets_2026")
+        print("[info] Using detected dataset directory: datasets_2026")
 
     launch_multi_gpu = False
     if args.range is None:
