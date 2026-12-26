@@ -84,12 +84,18 @@ python scripts/run_graphcast_poc.py --year 2024 --month 01 --day1 01 --day2 02 -
 
 ## 4. Running the Evaluation Study (`run_eval_study.py`)
 
-### Interactive Terminal Mode (no GUI, on an allocated GPU node)
+### Direct CLI Mode (no GUI, on an allocated GPU node)
 
 ```bash
 cd /home/user/vssamy/model_2026
 source .venv/bin/activate
-python scripts/run_eval_study.py --no-gui --datasets-dir datasets_2026
+MPLBACKEND=Agg python scripts/run_eval_study.py --range 020117-200117 --days 10 --model operational --batch-size 2 --datasets-dir datasets_2026 --cache-dir outputs/gc_cache --out-dir outputs --no-gui
+```
+
+### Interactive Terminal Mode (no GUI, on an allocated GPU node)
+
+```bash
+MPLBACKEND=Agg python scripts/run_eval_study.py --no-gui --datasets-dir datasets_2026
 ```
 
 When prompted, enter the date range (`ddmmyy-ddmmyy`, e.g. `020117-200117`), model (`1` = `operational` 0.25°, `2` = `small` 1.0°), window size `x` days, batch size, and GPU parallelism (auto-shards across all detected GPUs if >1 GPU is available).
@@ -153,7 +159,13 @@ python scripts/run_eval_study.py \
 
 ## 5. Terminal Glimpse & Transferring Graphs to PC
 
-Because the HPC is terminal-only (no GUI), `run_eval_study.py` prints a **terminal summary table** (mean RMSE, MAE, bias per variable + lead-time RMSE glimpse) directly to stdout / `logs/eval_*.out` and saves all visual outputs headlessly (`Agg` backend) into `/home/user/vssamy/model_2026/outputs/`:
+Because the HPC is terminal-only (no GUI), `run_eval_study.py` prints a **terminal summary table** (mean RMSE, MAE, bias per variable + lead-time RMSE glimpse) directly to stdout / `logs/eval_*.out` and saves all visual outputs headlessly (`Agg` backend) into `/home/user/vssamy/model_2026/outputs/`.
+
+To view the summary JSON directly in the HPC terminal at any time (or when running an older copy of `run_eval_study.py`):
+
+```bash
+cat outputs/eval_study_*_summary.json
+```
 
 | File | Description |
 | :--- | :--- |
