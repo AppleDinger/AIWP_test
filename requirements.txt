@@ -1,12 +1,32 @@
-numpy>=1.26,<3.0
-xarray>=2024.1.0
-cfgrib>=0.9.10
-eccodes>=1.6.0
-netCDF4>=1.6.0
-matplotlib>=3.8.0
-cdsapi>=0.7.0
-pytest>=8.0.0
+# Python 3.8 compatible dependencies for offline HPC wheelhouse (`wheelhouse/`)
+# Core ERA5, GRIB, NetCDF, and plotting
+numpy>=1.21,<1.25
+xarray>=2022.6,<2023.8
+cfgrib>=0.9.10,<0.9.14
+eccodes>=1.5.0,<2.0.0
+netCDF4>=1.6.0,<1.7.0
+h5netcdf>=1.1.0,<1.3.0
+pandas>=1.5,<2.1
+scipy>=1.9,<1.11
+matplotlib>=3.6,<3.8
+pillow>=9.4,<11.0
+cdsapi>=0.6.1
+pytest>=7.4,<8.4
+typing_extensions>=4.5.0
 
-# Optional (Colab / Linux GPU) for GraphCast inference PoC (scripts/run_graphcast_poc.py):
-# Install per graphcast_infer_instructions.md:
-#   jax / jaxlib, dm-haiku, gcsfs, git+https://github.com/google-deepmind/graphcast.git
+# GraphCast backend (Python 3.8 compatible versions)
+gcsfs>=2023.6.0,<2024.3.0
+dm-haiku>=0.0.10,<0.0.13
+dm-tree>=0.1.8
+chex>=0.1.7,<0.1.86
+jraph>=0.0.6.dev0
+dinosaur-dycore>=1.0.0
+jax==0.4.10
+jaxlib==0.4.10
+gdm-xarray-jax @ git+https://github.com/google-deepmind/xarray_jax.git@v0.1.1
+graphcast @ git+https://github.com/google-deepmind/graphcast.git
+
+# Pangu-Weather (ONNX) & FourCastNet (PyTorch) for Python 3.8
+onnxruntime-gpu>=1.15,<1.20 ; sys_platform == "linux"
+onnxruntime>=1.15,<1.20 ; sys_platform != "linux"
+torch>=2.0,<2.5

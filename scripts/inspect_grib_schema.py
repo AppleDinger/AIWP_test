@@ -39,6 +39,9 @@ OPTIONAL_SINGLE_VAR_MAP = {
     "d2m": "2m_dewpoint_temperature",
     "sp": "surface_pressure",
     "sst": "sea_surface_temperature",
+    "u100": "100m_u_component_of_wind",
+    "v100": "100m_v_component_of_wind",
+    "tcwv": "total_column_water_vapour",
 }
 
 PRESSURE_VAR_MAP = {
@@ -48,6 +51,10 @@ PRESSURE_VAR_MAP = {
     "u": "u_component_of_wind",
     "v": "v_component_of_wind",
     "w": "vertical_velocity",
+}
+
+OPTIONAL_PRESSURE_VAR_MAP = {
+    "r": "relative_humidity",
 }
 
 STATIC_AND_FORCING_VARS = (
@@ -147,6 +154,8 @@ def validate_and_bridge(
     target_resolution_deg: float | None = None,
     lead_steps: int = 0,
     target_levels: Iterable[int] | None = None,
+    include_optional_vars: bool = False,
+    require_tp: bool = True,
 ) -> tuple[xr.Dataset | None, ValidationReport]:
     """Validate ERA5 single + pressure datasets and build a GraphCast-aligned slice."""
     errors: list[str] = []
@@ -157,6 +166,8 @@ def validate_and_bridge(
 
     # 1. Check required variables
     for short_name in SINGLE_VAR_MAP:
+        if short_name == "tp" and not require_tp:
+            continue
         if short_name not in ds_s.data_vars:
             errors.append(f"Missing single-level variable: {short_name}")
     for short_name in PRESSURE_VAR_MAP:
@@ -201,6 +212,8 @@ def validate_and_bridge(
     # 4. NaN / Inf checks on the required timesteps
     if not errors:
         for name in SINGLE_VAR_MAP:
+            if name not in ds_s.data_vars:
+                continue
             arr = ds_s[name].sel(time=required_times).values
             if not np.all(np.isfinite(arr)):
                 errors.append(f"Non-finite values (NaN/Inf) in single-level '{name}'.")
@@ -215,6 +228,8 @@ def validate_and_bridge(
     # 5. Build GraphCast-aligned dataset with [t-6h, t, ...lead_steps]
     out_vars: dict[str, xr.DataArray] = {}
     for short_name, gc_name in SINGLE_VAR_MAP.items():
+        if short_name not in ds_s.data_vars:
+            continue
         if short_name == "tp":
             try:
                 out_vars[gc_name] = compute_tp_6hr(ds_s["tp"], required_times)
@@ -226,8 +241,18 @@ def validate_and_bridge(
         else:
             out_vars[gc_name] = ds_s[short_name].sel(time=required_times).rename(gc_name)
 
+    if include_optional_vars:
+        for short_name, gc_name in OPTIONAL_SINGLE_VAR_MAP.items():
+            if short_name in ds_s.data_vars:
+                out_vars[gc_name] = ds_s[short_name].sel(time=required_times).rename(gc_name)
+
     for short_name, gc_name in PRESSURE_VAR_MAP.items():
         out_vars[gc_name] = ds_p[short_name].sel(time=required_times).rename(gc_name)
+
+    if include_optional_vars:
+        for short_name, gc_name in OPTIONAL_PRESSURE_VAR_MAP.items():
+            if short_name in ds_p.data_vars:
+                out_vars[gc_name] = ds_p[short_name].sel(time=required_times).rename(gc_name)
 
     bridged = xr.Dataset(out_vars)
     extra_coords = [c for c in bridged.coords if c not in ("time", "lat", "lon", "level")]

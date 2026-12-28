@@ -20,7 +20,7 @@ import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from download_common import ALL_MONTHS, ROOT_DIR, gui_available, is_nonempty
+from download_common import ALL_MONTHS, ROOT_DIR, is_nonempty, prompt_text
 
 TRACKING_FILE = ROOT_DIR / "era5_tracking.json"
 YEARS = [str(y) for y in range(2017, 2027)]
@@ -202,12 +202,8 @@ def main() -> int:
         _print_year_table(data, args.year)
         return 0
 
-    if (not args.no_gui) and gui_available() and args.year is None:
-        _run_gui()
-        return 0
-
     data = sync_from_datasets()
-    y = args.year or input("Enter year to view/edit (default 2017): ").strip() or "2017"
+    y = args.year or prompt_text("Enter year to view", default="2017")
     _print_year_table(data, y)
     return 0
 

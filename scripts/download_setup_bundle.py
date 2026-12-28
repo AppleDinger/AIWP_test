@@ -1,96 +1,77 @@
-"""Download Python wheelhouse, GraphCast models/stats, and 2-day demo ERA5 data.
+"""Headless offline bundle, model weight, stats, and wheelhouse downloader.
 
-Intended to run FIRST so the environment, models, and 2-day forecast demo
-can be transferred to the offline HPC before downloading large multi-year ERA5 archives.
+Run this on an internet-connected PC to prepare everything for an air-gapped HPC
+that cannot run `pip` online:
+  - `wheelhouse/*.whl` (including `pip`, `setuptools`, `wheel`, and target Python wheels)
+  - Optional `python_portable.tar.gz` (full Linux Python stdlib including `_ctypes`, `libffi`, `ssl`, `pip`)
+  - Model weights/stats in `outputs/gc_cache/`, `outputs/fcn_cache/`, `outputs/pangu_cache/`
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
+from typing import List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from download_common import (
+    DATA_PROFILES,
     GCS_STATS_AND_SAMPLE,
     ROOT_DIR,
     download_demo_2day,
     download_url,
     gcs_url,
-    gui_available,
     is_nonempty,
     list_available_models,
+    prompt_choice,
+    prompt_confirm,
+    prompt_text,
 )
 
-
 PLATFORM_PRESETS = {
-    "Linux x86_64 (HPC)": ["manylinux2014_x86_64", "manylinux_2_17_x86_64", "manylinux_2_28_x86_64"],
-    "Linux aarch64 (ARM HPC)": ["manylinux2014_aarch64", "manylinux_2_17_aarch64", "manylinux_2_28_aarch64"],
-    "Current OS (local)": [],
+    "linux_x86_64": ["manylinux2014_x86_64", "manylinux_2_17_x86_64", "manylinux_2_28_x86_64"],
+    "linux_aarch64": ["manylinux2014_aarch64", "manylinux_2_17_aarch64", "manylinux_2_28_aarch64"],
+    "local": [],
 }
 
-WEATHERNEXT_PURE_DEPS = [
-    "chex", "dask", "dinosaur-dycore", "dm-tree", "fiddle", "h5netcdf",
-    "jraph", "pandas", "pyproj", "rtree", "scipy", "trimesh",
-    "typing_extensions", "xarray_tensorstore",
-]
+# Python-build-standalone release API for bundling a complete Linux Python (with _ctypes/libffi/ssl/pip)
+PBS_LATEST_RELEASE_API = "https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest"
 
 
 def download_wheelhouse(
     wheel_dir: Path,
-    jax_target: str = "jax[cuda12]",
-    target_os: str = "Linux x86_64 (HPC)",
-    python_version: str = "3.11",
+    target_os: str = "linux_x86_64",
+    python_version: str = "3.8",
     force: bool = False,
     dry_run: bool = False,
 ) -> None:
     wheel_dir.mkdir(parents=True, exist_ok=True)
-    sig = f"{target_os}|{python_version}|{jax_target}"
+    py_tuple = tuple(int(p) for p in python_version.split(".")[:2])
+    req_file = ROOT_DIR / ("requirements-py311.txt" if py_tuple >= (3, 10) else "requirements.txt")
+    sig = f"{target_os}|{python_version}|{req_file.name}"
     marker = wheel_dir / ".wheels_complete"
     if marker.exists() and marker.read_text(encoding="utf-8").strip() == sig and not force:
         print(f"[skip] Wheelhouse already built for {sig} ({wheel_dir})")
         return
 
     platforms = PLATFORM_PRESETS.get(target_os, [])
+    base_flags: List[str] = []
     if platforms:
-        plat_flags: list[str] = []
         for p in platforms:
-            plat_flags.extend(["--platform", p])
-        cmds = [
-            [
-                sys.executable, "-m", "pip", "download",
-                "--dest", str(wheel_dir),
-                *plat_flags,
-                "--python-version", python_version,
-                "--only-binary=:all:",
-                "-r", str(ROOT_DIR / "requirements.txt"),
-            ],
-            [
-                sys.executable, "-m", "pip", "download",
-                "--dest", str(wheel_dir),
-                *plat_flags,
-                "--python-version", python_version,
-                "--only-binary=:all:",
-                "gcsfs", "dm-haiku", jax_target, *WEATHERNEXT_PURE_DEPS,
-            ],
-            [
-                sys.executable, "-m", "pip", "wheel",
-                "--no-deps", "--wheel-dir", str(wheel_dir),
-                "git+https://github.com/google-deepmind/xarray_jax.git@v0.1.1",
-                "git+https://github.com/google-deepmind/graphcast.git",
-            ],
-        ]
-    else:
-        cmds = [
-            [sys.executable, "-m", "pip", "wheel", "--wheel-dir", str(wheel_dir), "-r", str(ROOT_DIR / "requirements.txt")],
-            [
-                sys.executable, "-m", "pip", "wheel", "--wheel-dir", str(wheel_dir),
-                "gcsfs", "dm-haiku", jax_target,
-                "git+https://github.com/google-deepmind/graphcast.git",
-            ],
-        ]
+            base_flags.extend(["--platform", p])
+        base_flags.extend(["--python-version", python_version, "--only-binary=:all:"])
+
+    # Always include pip/setuptools/wheel so HPC can bootstrap even without system pip
+    cmds = [
+        [sys.executable, "-m", "pip", "download", "--dest", str(wheel_dir), *base_flags, "pip", "setuptools", "wheel"],
+        [sys.executable, "-m", "pip", "download", "--dest", str(wheel_dir), *base_flags, "-r", str(req_file)],
+    ]
 
     for cmd in cmds:
         if dry_run:
@@ -103,107 +84,49 @@ def download_wheelhouse(
         marker.write_text(f"{sig}\n", encoding="utf-8")
 
 
-def _select_setup_gui(
-    available: list[tuple[str, int | None]],
-    default_jax: str,
-    default_os: str,
-    default_py: str,
-) -> tuple[list[str], str, str, str]:
-    import tkinter as tk
-    from tkinter import messagebox, ttk
+def download_portable_python(
+    dest_tar: Path,
+    target_os: str = "linux_x86_64",
+    python_version: str = "3.8",
+    dry_run: bool = False,
+) -> bool:
+    """Download a self-contained Linux CPython build (includes _ctypes, libffi, ssl, pip)."""
+    if is_nonempty(dest_tar):
+        print(f"[skip] {dest_tar}")
+        return True
+    arch = "aarch64" if target_os == "linux_aarch64" else "x86_64"
+    if target_os == "local":
+        print("[skip] Portable Linux Python skipped for --target-os local.")
+        return True
 
-    root = tk.Tk()
-    root.title("GraphCast Setup Bundle Downloader")
-    root.resizable(False, False)
-    frm = ttk.Frame(root, padding=16)
-    frm.grid(sticky="nsew")
+    if dry_run:
+        print(f"[dry-run] Fetch python-build-standalone cpython-{python_version} ({arch}-unknown-linux-gnu) -> {dest_tar}")
+        return True
 
-    ttk.Label(frm, text="Select GraphCast Model(s) to Download:", font=("Segoe UI", 10, "bold")).grid(
-        row=0, column=0, columnspan=2, sticky="w", pady=(0, 6)
-    )
-
-    all_var = tk.BooleanVar(value=True)
-    item_vars: list[tk.BooleanVar] = []
-
-    def _toggle_all() -> None:
-        state = all_var.get()
-        for v in item_vars:
-            v.set(state)
-
-    def _sync_all() -> None:
-        all_var.set(all(v.get() for v in item_vars))
-
-    ttk.Checkbutton(frm, text="0) ALL available models", variable=all_var, command=_toggle_all).grid(
-        row=1, column=0, columnspan=2, sticky="w", pady=2
-    )
-    for idx, (subpath, size_bytes) in enumerate(available, start=1):
-        name = Path(subpath).name
-        size_str = f" ({size_bytes / (1024 ** 2):.1f} MB)" if size_bytes else ""
-        v = tk.BooleanVar(value=True)
-        item_vars.append(v)
-        ttk.Checkbutton(frm, text=f"{idx}) {name}{size_str}", variable=v, command=_sync_all).grid(
-            row=idx + 1, column=0, columnspan=2, sticky="w", padx=(16, 0), pady=2
-        )
-
-    r0 = len(available) + 2
-    ttk.Label(frm, text="Target HPC OS / Architecture:", font=("Segoe UI", 9, "bold")).grid(
-        row=r0, column=0, sticky="w", pady=(12, 4)
-    )
-    os_var = tk.StringVar(value=default_os)
-    ttk.Combobox(frm, textvariable=os_var, values=list(PLATFORM_PRESETS.keys()), state="readonly", width=26).grid(
-        row=r0, column=1, sticky="w", padx=(10, 0), pady=(12, 4)
-    )
-
-    ttk.Label(frm, text="Target HPC Python Version:", font=("Segoe UI", 9, "bold")).grid(
-        row=r0 + 1, column=0, sticky="w", pady=4
-    )
-    py_var = tk.StringVar(value=default_py)
-    ttk.Combobox(frm, textvariable=py_var, values=["3.10", "3.11", "3.12", "3.13"], state="readonly", width=26).grid(
-        row=r0 + 1, column=1, sticky="w", padx=(10, 0), pady=4
-    )
-
-    ttk.Label(frm, text="Target HPC JAX / CUDA:", font=("Segoe UI", 9, "bold")).grid(
-        row=r0 + 2, column=0, sticky="w", pady=4
-    )
-    jax_var = tk.StringVar(value=default_jax)
-    ttk.Combobox(frm, textvariable=jax_var, values=["jax[cuda12]", "jax[cpu]"], state="readonly", width=26).grid(
-        row=r0 + 2, column=1, sticky="w", padx=(10, 0), pady=4
-    )
-
-    result: dict = {"ok": False}
-
-    def _start() -> None:
-        if all_var.get():
-            chosen = [s for s, _ in available]
-        else:
-            chosen = [s for (s, _), v in zip(available, item_vars) if v.get()]
-        if not chosen:
-            messagebox.showwarning("No Model Selected", "Please select at least one model (or ALL).", parent=root)
-            return
-        result["ok"] = True
-        result["models"] = chosen
-        result["jax"] = jax_var.get()
-        result["os"] = os_var.get()
-        result["py"] = py_var.get()
-        root.destroy()
-
-    def _cancel() -> None:
-        root.destroy()
-
-    btns = ttk.Frame(frm)
-    btns.grid(row=r0 + 3, column=0, columnspan=2, sticky="e", pady=(14, 0))
-    ttk.Button(btns, text="Cancel", command=_cancel).grid(row=0, column=0, padx=(0, 8))
-    ttk.Button(btns, text="Start Download", command=_start).grid(row=0, column=1)
-
-    root.mainloop()
-    if not result["ok"]:
-        raise SystemExit("Setup cancelled by user.")
-    return result["models"], result["jax"], result["os"], result["py"]
+    try:
+        req = urllib.request.Request(PBS_LATEST_RELEASE_API, headers={"User-Agent": "AIWP_test-setup"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            rel = json.loads(resp.read().decode("utf-8"))
+        prefix = f"cpython-{python_version}."
+        suffix = f"{arch}-unknown-linux-gnu-install_only.tar.gz"
+        matches = [
+            a["browser_download_url"]
+            for a in rel.get("assets", [])
+            if a.get("name", "").startswith(prefix) and a.get("name", "").endswith(suffix)
+        ]
+        if not matches:
+            print(f"[WARN] No portable python-build-standalone asset found for {prefix}*{suffix}.")
+            return False
+        download_url(matches[0], dest_tar, dry_run=False)
+        return is_nonempty(dest_tar)
+    except Exception as exc:
+        print(f"[WARN] Could not fetch portable Python ({exc}).")
+        return False
 
 
-def select_models(models_arg: str | None) -> list[str]:
+def select_graphcast_models(models_arg: Optional[str], non_interactive: bool) -> List[str]:
     available = list_available_models()
-    print("\nAvailable GraphCast models (gs://dm_graphcast/params/):")
+    print("\nAvailable GraphCast checkpoints (gs://dm_graphcast/params/):")
     print("  0) ALL available models")
     for idx, (subpath, size_bytes) in enumerate(available, start=1):
         name = Path(subpath).name
@@ -211,9 +134,10 @@ def select_models(models_arg: str | None) -> list[str]:
         print(f"  {idx}) {name}{size_str}")
 
     if models_arg is None:
-        raw = input("\nSelect model(s) [0 for all, or comma-separated numbers like 1,2] (default: 0): ").strip()
-        if not raw:
+        if non_interactive:
             raw = "0"
+        else:
+            raw = prompt_text("Select GraphCast checkpoint(s) (0 for all, or comma indices)", default="0")
     else:
         raw = models_arg.strip()
 
@@ -221,97 +145,186 @@ def select_models(models_arg: str | None) -> list[str]:
     if "0" in tokens:
         return [subpath for subpath, _ in available]
 
-    chosen: list[str] = []
+    chosen: List[str] = []
     for tok in tokens:
-        if not tok.isdigit():
-            raise ValueError(f"Invalid selection: {tok!r}")
-        i = int(tok)
-        if i < 1 or i > len(available):
-            raise ValueError(f"Selection out of range: {i} (valid: 0..{len(available)})")
-        subpath = available[i - 1][0]
+        if not tok.isdigit() or not (1 <= int(tok) <= len(available)):
+            raise ValueError(f"Invalid GraphCast selection: {tok!r} (valid: 0..{len(available)})")
+        subpath = available[int(tok) - 1][0]
         if subpath not in chosen:
             chosen.append(subpath)
     return chosen
 
 
-def verify_setup(wheel_dir: Path, cache_dir: Path, selected_models: list[str], demo_files: list[Path] | tuple[Path, ...]) -> bool:
-    missing: list[str] = []
-    if not list(wheel_dir.glob("*.whl")):
-        missing.append(f"{wheel_dir}/*.whl")
-    for subpath in selected_models + GCS_STATS_AND_SAMPLE:
-        p = cache_dir / Path(subpath).name
-        if not is_nonempty(p):
-            missing.append(str(p))
-    for p in demo_files:
-        if not is_nonempty(p):
-            missing.append(str(p))
+def prefetch_earth2studio_models(profile: str, cache_root: Path, dry_run: bool = False) -> bool:
+    """Pre-download Earth2Studio packages if available locally (Python 3.10+)."""
+    targets = []
+    if profile in ("fourcastnet", "all"):
+        targets.append(("SFNO", "FourCastNet v2 Small (SFNO 73ch)", cache_root / "fcn_cache"))
+    if profile in ("pangu", "all"):
+        targets.append(("Pangu24", "Pangu-Weather 24h ONNX", cache_root / "pangu_cache"))
+        targets.append(("Pangu6", "Pangu-Weather 6h ONNX", cache_root / "pangu_cache"))
 
+    if not targets:
+        return True
+
+    if dry_run:
+        for cls_name, label, dest in targets:
+            print(f"[dry-run] earth2studio.models.px.{cls_name}.load_default_package() -> {dest} ({label})")
+        return True
+
+    try:
+        from earth2studio.models import px as e2_px
+    except ImportError as exc:
+        print(
+            f"[INFO] earth2studio not available in local Python ({exc}). "
+            "Place FourCastNet weights in outputs/fcn_cache/ and Pangu .onnx files in outputs/pangu_cache/ "
+            "(or use --python-version 3.11 --with-portable-python)."
+        )
+        return True
+
+    for cls_name, label, dest in targets:
+        dest.mkdir(parents=True, exist_ok=True)
+        prev_cache = os.environ.get("EARTH2STUDIO_CACHE")
+        os.environ["EARTH2STUDIO_CACHE"] = str(dest.resolve())
+        try:
+            print(f"[fetch] {label} -> {dest}")
+            cls = getattr(e2_px, cls_name)
+            cls.load_default_package()
+            print(f"[saved] {label} cached in {dest}")
+        finally:
+            if prev_cache is None:
+                os.environ.pop("EARTH2STUDIO_CACHE", None)
+            else:
+                os.environ["EARTH2STUDIO_CACHE"] = prev_cache
+    return True
+
+
+def verify_graphcast_assets(
+    gc_dir: Path,
+    selected_models: List[str],
+    demo_files: Optional[tuple],
+) -> bool:
+    missing: List[str] = []
+    for subpath in selected_models + GCS_STATS_AND_SAMPLE:
+        p = gc_dir / Path(subpath).name
+        if not is_nonempty(p):
+            missing.append(str(p))
+    if demo_files is not None:
+        for p in demo_files:
+            if not is_nonempty(p):
+                missing.append(str(p))
     if missing:
-        print(f"\n[FAIL] Missing or empty setup artifacts ({len(missing)}):")
+        print(f"\n[FAIL] Missing GraphCast setup files ({len(missing)}):")
         for m in missing:
             print(f"  - {m}")
         return False
-
-    print("\n[PASS] ALL SETUP DOWNLOADS COMPLETE")
     return True
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Download Python wheels, GraphCast models/stats, and 2-day ERA5 demo.")
+    parser = argparse.ArgumentParser(
+        description="Download offline HPC wheelhouse, optional portable Python, model weights/stats, and optional 2-day demo."
+    )
+    parser.add_argument(
+        "--profile",
+        choices=["graphcast", "fourcastnet", "pangu", "all"],
+        default=None,
+        help="Model family bundle to fetch (default: all)",
+    )
+    parser.add_argument("--cache-root", type=Path, default=ROOT_DIR / "outputs", help="Root outputs/ cache folder")
+    parser.add_argument("--models", type=str, default=None, help="GraphCast indices (0=all, or e.g. 1,3)")
+    parser.add_argument("--with-demo", action="store_true", help="Also fetch 2-day 1.0-deg ERA5 CDS demo")
+    parser.add_argument("--cds-key", type=str, default=None, help="36-char CDS API key (only needed with --with-demo)")
+    parser.add_argument("--skip-wheels", action="store_true", help="Skip building offline wheelhouse/")
     parser.add_argument("--wheel-dir", type=Path, default=ROOT_DIR / "wheelhouse")
-    parser.add_argument("--cache-dir", type=Path, default=ROOT_DIR / "outputs" / "gc_cache")
-    parser.add_argument("--jax-target", type=str, default="jax[cuda12]", help="e.g. jax[cuda12] or jax[cpu]")
-    parser.add_argument("--target-os", choices=list(PLATFORM_PRESETS.keys()), default="Linux x86_64 (HPC)")
-    parser.add_argument("--python-version", default="3.11", help="Target HPC Python version (e.g. 3.10, 3.11, 3.12, 3.13)")
-    parser.add_argument("--models", type=str, default=None, help="0 for all, or comma-separated indices (e.g. 1,2)")
+    parser.add_argument("--target-os", choices=list(PLATFORM_PRESETS.keys()), default="linux_x86_64")
+    parser.add_argument("--python-version", default="3.8", choices=["3.8", "3.9", "3.10", "3.11", "3.12"])
+    parser.add_argument(
+        "--with-portable-python",
+        action="store_true",
+        help="Bundle standalone Linux Python (includes _ctypes, libffi, ssl, pip) into python_portable.tar.gz",
+    )
     parser.add_argument("--force-wheels", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--non-interactive", action="store_true", help="Fail fast on missing inputs; never prompt")
     args = parser.parse_args()
 
-    jax_target = args.jax_target
-    target_os = args.target_os
+    profile = args.profile
+    if profile is None:
+        if args.non_interactive:
+            profile = "all"
+        else:
+            profile = prompt_choice(
+                "Select setup bundle profile:",
+                [(k, v["description"]) for k, v in DATA_PROFILES.items()],
+                default_key="all",
+            )
+
     py_ver = args.python_version
-    if args.models is None and gui_available():
-        available = list_available_models()
-        selected_models, jax_target, target_os, py_ver = _select_setup_gui(available, jax_target, target_os, py_ver)
-    else:
-        selected_models = None
+    with_portable = args.with_portable_python
+    with_demo = args.with_demo
+    if not args.non_interactive:
+        py_ver = prompt_text("Target HPC Python version (3.8, 3.10, 3.11, 3.12)", default=py_ver)
+        if not with_portable:
+            with_portable = prompt_confirm(
+                "Bundle standalone portable Linux Python (fixes missing _ctypes/libffi/pip on HPC)?",
+                default=True,
+            )
+        if not with_demo:
+            with_demo = prompt_confirm("Also download the 2-day 1.0-deg CDS demo GRIBs?", default=False)
 
-    print("=== 1/4 Building offline Python wheelhouse ===")
-    download_wheelhouse(
-        args.wheel_dir,
-        jax_target=jax_target,
-        target_os=target_os,
-        python_version=py_ver,
-        force=args.force_wheels,
-        dry_run=args.dry_run,
-    )
+    ok = True
+    if with_portable:
+        print("\n=== 1. Downloading Portable Standalone Linux Python ===")
+        ok = download_portable_python(
+            ROOT_DIR / "python_portable.tar.gz",
+            target_os=args.target_os,
+            python_version=py_ver,
+            dry_run=args.dry_run,
+        ) and ok
 
-    print("\n=== 2/4 Downloading GraphCast model(s) & normalization stats (GCS) ===")
-    if selected_models is None:
-        selected_models = select_models(args.models)
-    for subpath in selected_models + GCS_STATS_AND_SAMPLE:
-        download_url(gcs_url(subpath), args.cache_dir / Path(subpath).name, dry_run=args.dry_run)
+    if not args.skip_wheels:
+        print("\n=== 2. Building Offline Python Wheelhouse (pip + all dependencies) ===")
+        download_wheelhouse(
+            args.wheel_dir,
+            target_os=args.target_os,
+            python_version=py_ver,
+            force=args.force_wheels,
+            dry_run=args.dry_run,
+        )
 
-    print("\n=== 3/4 Downloading 2-day 1.0-deg ERA5 demo dataset (CDS) ===")
-    demo_files = download_demo_2day(args.cache_dir / "era5_2day", dry_run=args.dry_run)
+    if profile in ("graphcast", "all"):
+        print("\n=== 3. GraphCast Checkpoints & Stats (GCS) ===")
+        gc_dir = args.cache_root / "gc_cache"
+        selected_models = select_graphcast_models(args.models, non_interactive=args.non_interactive)
+        for subpath in selected_models + GCS_STATS_AND_SAMPLE:
+            download_url(gcs_url(subpath), gc_dir / Path(subpath).name, dry_run=args.dry_run)
+
+        demo_files = None
+        if with_demo:
+            print("\n=== 3b. 2-Day ERA5 Demo (CDS) ===")
+            demo_files = download_demo_2day(
+                gc_dir / "era5_2day",
+                dry_run=args.dry_run,
+                cds_key=args.cds_key,
+                non_interactive=args.non_interactive,
+            )
+
+        if not args.dry_run:
+            ok = verify_graphcast_assets(gc_dir, selected_models, demo_files) and ok
+
+    if profile in ("fourcastnet", "pangu", "all"):
+        print("\n=== 4. FourCastNet / Pangu-Weather Weights ===")
+        ok = prefetch_earth2studio_models(profile, args.cache_root, dry_run=args.dry_run) and ok
 
     if args.dry_run:
         print("\n[DRY-RUN] Setup bundle plan complete.")
         return 0
-
-    print("\n=== 4/4 Verifying setup downloads ===")
-    ok = verify_setup(args.wheel_dir, args.cache_dir, selected_models, demo_files)
-    if gui_available():
-        import tkinter as tk
-        from tkinter import messagebox
-        r = tk.Tk(); r.withdraw()
-        if ok:
-            messagebox.showinfo("Setup Complete", "ALL SETUP DOWNLOADS COMPLETE!\nReady to transfer to HPC.", parent=r)
-        else:
-            messagebox.showerror("Setup Incomplete", "Some setup files are missing. Check terminal output.", parent=r)
-        r.destroy()
-    return 0 if ok else 1
+    if ok:
+        print("\n[PASS] SETUP BUNDLE COMPLETE. Transfer repo + wheelhouse/ + outputs/ to HPC and run: bash setup_hpc_offline.sh")
+        return 0
+    print("\n[WARN] Setup finished with warnings/missing items (see output above).")
+    return 1
 
 
 if __name__ == "__main__":

@@ -1,4 +1,4 @@
-"""Shared helpers for offline HPC download scripts."""
+"""Shared helpers for headless HPC ERA5 downloads, terminal prompts, and credentials."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import sys
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from typing import Callable
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 GCS_BASE_URL = "https://storage.googleapis.com/dm_graphcast"
@@ -29,10 +30,12 @@ GCS_STATS_AND_SAMPLE = [
     "dataset/source-era5_date-2022-01-01_res-1.0_levels-13_steps-01.nc",
 ]
 
+DEFAULT_YEARS = list(range(2017, 2027))
 ALL_MONTHS = [f"{m:02d}" for m in range(1, 13)]
 ALL_DAYS = [f"{d:02d}" for d in range(1, 32)]
 ALL_HOURS = [f"{h:02d}:00" for h in range(24)]
 HOURS_6H = ["00:00", "06:00", "12:00", "18:00"]
+
 PRESSURE_LEVELS_13 = [
     "50", "100", "150", "200", "250", "300",
     "400", "500", "600", "700", "850", "925", "1000",
@@ -44,11 +47,8 @@ PRESSURE_LEVELS_37 = [
     "750", "775", "800", "825", "850", "875", "900", "925",
     "950", "975", "1000",
 ]
-STATIC_VARS = [
-    "geopotential",
-    "land_sea_mask",
-]
-SINGLE_VARS = [
+
+SINGLE_VARS_GRAPHCAST = [
     "10m_u_component_of_wind",
     "10m_v_component_of_wind",
     "2m_dewpoint_temperature",
@@ -58,7 +58,37 @@ SINGLE_VARS = [
     "surface_pressure",
     "total_precipitation",
 ]
-PRESSURE_VARS = [
+SINGLE_VARS_FCN = [
+    "10m_u_component_of_wind",
+    "10m_v_component_of_wind",
+    "100m_u_component_of_wind",
+    "100m_v_component_of_wind",
+    "2m_temperature",
+    "mean_sea_level_pressure",
+    "surface_pressure",
+    "total_column_water_vapour",
+]
+SINGLE_VARS_PANGU = [
+    "10m_u_component_of_wind",
+    "10m_v_component_of_wind",
+    "2m_temperature",
+    "mean_sea_level_pressure",
+]
+SINGLE_VARS = [
+    "10m_u_component_of_wind",
+    "10m_v_component_of_wind",
+    "100m_u_component_of_wind",
+    "100m_v_component_of_wind",
+    "2m_dewpoint_temperature",
+    "2m_temperature",
+    "mean_sea_level_pressure",
+    "sea_surface_temperature",
+    "surface_pressure",
+    "total_precipitation",
+    "total_column_water_vapour",
+]
+
+PRESSURE_VARS_GRAPHCAST = [
     "geopotential",
     "specific_humidity",
     "temperature",
@@ -66,6 +96,36 @@ PRESSURE_VARS = [
     "v_component_of_wind",
     "vertical_velocity",
 ]
+PRESSURE_VARS_FCN = [
+    "geopotential",
+    "relative_humidity",
+    "specific_humidity",
+    "temperature",
+    "u_component_of_wind",
+    "v_component_of_wind",
+]
+PRESSURE_VARS_PANGU = [
+    "geopotential",
+    "specific_humidity",
+    "temperature",
+    "u_component_of_wind",
+    "v_component_of_wind",
+]
+PRESSURE_VARS = [
+    "geopotential",
+    "relative_humidity",
+    "specific_humidity",
+    "temperature",
+    "u_component_of_wind",
+    "v_component_of_wind",
+    "vertical_velocity",
+]
+
+STATIC_VARS = [
+    "geopotential",
+    "land_sea_mask",
+]
+
 DEMO_SINGLE_VARS = [
     "10m_u_component_of_wind",
     "10m_v_component_of_wind",
@@ -73,11 +133,164 @@ DEMO_SINGLE_VARS = [
     "mean_sea_level_pressure",
     "total_precipitation",
 ]
-DEMO_PRESSURE_VARS = PRESSURE_VARS
+DEMO_PRESSURE_VARS = PRESSURE_VARS_GRAPHCAST
+
+DATA_PROFILES: dict[str, dict] = {
+    "graphcast": {
+        "description": "GraphCast (0.25 deg, 37 pressure levels, 24h single-level precip + static)",
+        "pressure_levels": PRESSURE_LEVELS_37,
+        "pressure_vars": PRESSURE_VARS_GRAPHCAST,
+        "pressure_hours": HOURS_6H,
+        "single_vars": SINGLE_VARS_GRAPHCAST,
+        "single_hours": ALL_HOURS,
+        "include_static": True,
+    },
+    "fourcastnet": {
+        "description": "FourCastNet / SFNO (0.25 deg, 13 pressure levels, u100/v100/tcwv/r, 6-hourly)",
+        "pressure_levels": PRESSURE_LEVELS_13,
+        "pressure_vars": PRESSURE_VARS_FCN,
+        "pressure_hours": HOURS_6H,
+        "single_vars": SINGLE_VARS_FCN,
+        "single_hours": HOURS_6H,
+        "include_static": False,
+    },
+    "pangu": {
+        "description": "Pangu-Weather (0.25 deg, 13 pressure levels, 4 surface vars, 6-hourly)",
+        "pressure_levels": PRESSURE_LEVELS_13,
+        "pressure_vars": PRESSURE_VARS_PANGU,
+        "pressure_hours": HOURS_6H,
+        "single_vars": SINGLE_VARS_PANGU,
+        "single_hours": HOURS_6H,
+        "include_static": False,
+    },
+    "all": {
+        "description": "Complete 3-model superset (GraphCast 37L + FourCastNet + Pangu-Weather + 24h tp)",
+        "pressure_levels": PRESSURE_LEVELS_37,
+        "pressure_vars": PRESSURE_VARS,
+        "pressure_hours": HOURS_6H,
+        "single_vars": SINGLE_VARS,
+        "single_hours": ALL_HOURS,
+        "include_static": True,
+    },
+}
 
 
 def is_nonempty(path: Path) -> bool:
     return path.exists() and path.stat().st_size > 0
+
+
+def parse_years_spec(spec: str) -> list[int]:
+    """Parse 'all', '2017-2026', or '2017,2019,2024' into sorted integer years."""
+    s = spec.strip().lower()
+    if s in ("all", "10yr", "10years"):
+        return list(DEFAULT_YEARS)
+    years: set[int] = set()
+    for part in s.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            start, end = int(a.strip()), int(b.strip())
+            if end < start:
+                raise ValueError(f"Invalid year range '{part}': end < start.")
+            years.update(range(start, end + 1))
+        else:
+            y = int(part)
+            if not (1940 <= y <= 2035):
+                raise ValueError(f"Year out of range: {y}")
+            years.add(y)
+    if not years:
+        raise ValueError(f"No valid years parsed from '{spec}'.")
+    return sorted(years)
+
+
+def parse_months_spec(spec: str) -> list[str]:
+    """Parse 'all', '01-06', or '01,06,12' into sorted two-digit month strings."""
+    s = spec.strip().lower()
+    if s in ("all", "01-12", "1-12"):
+        return list(ALL_MONTHS)
+    months: set[int] = set()
+    for part in s.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            start, end = int(a.strip()), int(b.strip())
+            if end < start or start < 1 or end > 12:
+                raise ValueError(f"Invalid month range '{part}': expected 01-12.")
+            months.update(range(start, end + 1))
+        else:
+            m = int(part)
+            if not (1 <= m <= 12):
+                raise ValueError(f"Invalid month '{part}': expected 01..12.")
+            months.add(m)
+    if not months:
+        raise ValueError(f"No valid months parsed from '{spec}'.")
+    return [f"{m:02d}" for m in sorted(months)]
+
+
+def prompt_text(
+    prompt: str,
+    default: str | None = None,
+    validator: Callable[[str], str] | None = None,
+) -> str:
+    """Prompt on terminal with default in [brackets] and retry on invalid input."""
+    suffix = f" [{default}]" if default is not None else ""
+    while True:
+        raw = input(f"{prompt}{suffix}: ").strip()
+        val = raw if raw else (default or "")
+        if not val:
+            print("  Value is required. Please try again.")
+            continue
+        if validator is None:
+            return val
+        try:
+            return validator(val)
+        except Exception as exc:
+            print(f"  Invalid input: {exc}")
+
+
+def prompt_choice(
+    title: str,
+    options: list[tuple[str, str]],
+    default_key: str,
+) -> str:
+    """Prompt a numbered menu of (key, description) and return the selected key."""
+    print(f"\n{title}")
+    default_idx = 1
+    for idx, (key, desc) in enumerate(options, start=1):
+        marker = " (default)" if key == default_key else ""
+        if key == default_key:
+            default_idx = idx
+        print(f"  {idx}) {key:<12} - {desc}{marker}")
+
+    key_map = {key.lower(): key for key, _ in options}
+    while True:
+        raw = input(f"Select [1-{len(options)} or name] [{default_idx}]: ").strip()
+        if not raw:
+            return default_key
+        if raw.isdigit():
+            i = int(raw)
+            if 1 <= i <= len(options):
+                return options[i - 1][0]
+        elif raw.lower() in key_map:
+            return key_map[raw.lower()]
+        print(f"  Invalid selection '{raw}'. Enter 1-{len(options)} or option name.")
+
+
+def prompt_confirm(prompt: str, default: bool = True) -> bool:
+    hint = "Y/n" if default else "y/N"
+    while True:
+        raw = input(f"{prompt} [{hint}]: ").strip().lower()
+        if not raw:
+            return default
+        if raw in ("y", "yes"):
+            return True
+        if raw in ("n", "no"):
+            return False
+        print("  Please answer y or n.")
 
 
 def download_url(url: str, dest: Path, dry_run: bool = False) -> None:
@@ -134,20 +347,6 @@ def _read_dotenv_key(env_path: Path, var_name: str = "CDSAPI_KEY") -> str | None
     return None
 
 
-def gui_available() -> bool:
-    """Return True if Tkinter can open a display window."""
-    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
-        return False
-    try:
-        import tkinter as tk
-        r = tk.Tk()
-        r.withdraw()
-        r.destroy()
-        return True
-    except Exception:
-        return False
-
-
 def _validate_cds_key(key: str) -> str:
     key = key.strip()
     if len(key) != 36 or ":" in key:
@@ -155,7 +354,8 @@ def _validate_cds_key(key: str) -> str:
     return key
 
 
-def ensure_cds_credentials(cds_key: str | None = None, allow_prompt: bool = True) -> None:
+def ensure_cds_credentials(cds_key: str | None = None, non_interactive: bool = False) -> None:
+    """Resolve CDS API credentials cleanly via CLI flag, env, ~/.cdsapirc, .env, or terminal prompt."""
     cdsapirc_path = Path.home() / ".cdsapirc"
     url = os.environ.get("CDSAPI_URL", "").strip() or "https://cds.climate.copernicus.eu/api"
 
@@ -174,46 +374,36 @@ def ensure_cds_credentials(cds_key: str | None = None, allow_prompt: bool = True
     if is_nonempty(cdsapirc_path):
         return
 
-    key = _read_dotenv_key(ROOT_DIR / ".env")
-    if key:
-        key = _validate_cds_key(key)
+    dotenv_key = _read_dotenv_key(ROOT_DIR / ".env")
+    if dotenv_key:
+        key = _validate_cds_key(dotenv_key)
         os.environ["CDSAPI_URL"] = url
         os.environ["CDSAPI_KEY"] = key
         return
 
-    if not key and allow_prompt and gui_available():
-        import tkinter as tk
-        from tkinter import simpledialog
-        root = tk.Tk()
-        root.withdraw()
-        key = (
-            simpledialog.askstring(
-                "CDS API Key",
-                "Enter your 36-character CDS API key\n(from https://cds.climate.copernicus.eu/profile):",
-                show="*",
-                parent=root,
-            )
-            or ""
-        ).strip()
-        root.destroy()
-    if not key and allow_prompt and sys.stdin.isatty():
-        key = getpass.getpass(
-            "Enter your CDS API key (from https://cds.climate.copernicus.eu/profile): "
-        ).strip()
-    if not key:
+    if non_interactive or not sys.stdin.isatty():
         raise RuntimeError(
-            "Missing CDSAPI_KEY. Pass --cds-key <KEY>, set CDSAPI_KEY env var, or configure ~/.cdsapirc / .env."
+            "Missing CDSAPI_KEY in non-interactive mode. Pass --cds-key <KEY>, set CDSAPI_KEY, or configure ~/.cdsapirc."
         )
+
+    key = getpass.getpass(
+        "Enter your 36-character CDS API key (from https://cds.climate.copernicus.eu/profile): "
+    ).strip()
+    if not key:
+        raise RuntimeError("Missing CDSAPI_KEY.")
     key = _validate_cds_key(key)
 
-    cdsapirc_path.write_text(f"url: {url}\nkey: {key}\n", encoding="utf-8")
-    try:
-        os.chmod(cdsapirc_path, 0o600)
-    except OSError:
-        pass
+    save_rc = prompt_confirm(f"Save CDS credentials to {cdsapirc_path} for future runs?", default=True)
+    if save_rc:
+        cdsapirc_path.write_text(f"url: {url}\nkey: {key}\n", encoding="utf-8")
+        try:
+            os.chmod(cdsapirc_path, 0o600)
+        except OSError:
+            pass
+        print(f"[setup] Configured {cdsapirc_path}")
+
     os.environ["CDSAPI_URL"] = url
     os.environ["CDSAPI_KEY"] = key
-    print(f"[setup] Configured {cdsapirc_path}")
 
 
 def gcs_url(subpath: str) -> str:
@@ -240,7 +430,7 @@ def build_era5_request(
     grid: list[str] | None = None,
     variables: list[str] | None = None,
 ) -> tuple[str, dict]:
-    """Build (cds_dataset_name, request_payload) for 6-hourly ERA5 single or pressure levels."""
+    """Build (cds_dataset_name, request_payload) for ERA5 single or pressure levels."""
     if kind not in ("single", "pressure"):
         raise ValueError(f"Unknown ERA5 kind: {kind!r}")
 
@@ -314,6 +504,8 @@ def download_demo_2day(
     press_grib: Path | None = None,
     dry_run: bool = False,
     setup_cds: bool = True,
+    cds_key: str | None = None,
+    non_interactive: bool = False,
 ) -> tuple[Path, Path]:
     """Download 2 global days of 1.0-deg hourly ERA5 from CDS (or reuse cached GRIBs)."""
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -327,7 +519,7 @@ def download_demo_2day(
     if (need_single or need_press) and not dry_run:
         if setup_cds:
             ensure_cdsapi()
-            ensure_cds_credentials()
+            ensure_cds_credentials(cds_key=cds_key, non_interactive=non_interactive)
         import cdsapi
         client = cdsapi.Client()
 
@@ -343,7 +535,13 @@ def download_demo_2day(
     download_cds_grib(client, ds_s, req_s, single_path, dry_run=dry_run)
 
     ds_p, req_p = build_era5_request(
-        "pressure", year, [month], days=[day1, day2], grid=["1.0", "1.0"], variables=DEMO_PRESSURE_VARS
+        "pressure",
+        year,
+        [month],
+        days=[day1, day2],
+        pressure_levels=PRESSURE_LEVELS_13,
+        grid=["1.0", "1.0"],
+        variables=DEMO_PRESSURE_VARS,
     )
     download_cds_grib(client, ds_p, req_p, press_path, dry_run=dry_run)
 
