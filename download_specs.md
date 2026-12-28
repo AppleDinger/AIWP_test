@@ -23,12 +23,11 @@ Run on an internet-connected PC before transferring to the HPC:
 # Interactive terminal prompts
 python scripts/download_setup_bundle.py
 
-# Non-interactive Python 3.8 offline wheelhouse + GraphCast checkpoints
+# Non-interactive portable Python 3.11 + full 3-model wheelhouse + GraphCast checkpoints
 python scripts/download_setup_bundle.py \
   --profile all \
   --target-os linux_x86_64 \
-  --python-version 3.8 \
-  --with-portable-python \
+  --python-version 3.11 \
   --models 0 \
   --non-interactive
 ```

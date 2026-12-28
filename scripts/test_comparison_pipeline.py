@@ -222,3 +222,20 @@ def test_gating_no_overlap_reports_none(tmp_path):
     ok, _, overlap = cmp_viz.verify_gate(tmp_path, ["graphcast", "fourcastnet", "pangu"], [dt.datetime(2024, 1, 2, 0, 0)], leads)
     assert not ok
     assert overlap is None
+
+
+def test_split_requirements_separates_vcs_from_pypi(tmp_path):
+    from download_setup_bundle import split_requirements_file
+
+    req = tmp_path / "req.txt"
+    req.write_text(
+        "# comment\n"
+        "numpy>=1.26\n"
+        "gdm-xarray-jax @ git+https://github.com/google-deepmind/xarray_jax.git@v0.1.1\n"
+        "graphcast @ git+https://github.com/google-deepmind/graphcast.git\n",
+        encoding="utf-8",
+    )
+    pypi, vcs = split_requirements_file(req)
+    assert pypi == ["numpy>=1.26"]
+    assert len(vcs) == 2
+    assert all(u.startswith("git+https://") for u in vcs)

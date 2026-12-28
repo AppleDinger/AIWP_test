@@ -1,5 +1,6 @@
-# Python 3.8 compatible dependencies for offline HPC wheelhouse (`wheelhouse/`)
-# Core ERA5, GRIB, NetCDF, and plotting
+# Python 3.8 fallback dependencies (for systems unable to use bundled portable Python 3.11)
+# Note: FourCastNet (earth2studio) and cdsapi>=0.7 require Python >=3.10;
+# prefer `python scripts/download_setup_bundle.py --with-portable-python` (Python 3.11).
 numpy>=1.21,<1.25
 xarray>=2022.6,<2023.8
 cfgrib>=0.9.10,<0.9.14
@@ -10,23 +11,18 @@ pandas>=1.5,<2.1
 scipy>=1.9,<1.11
 matplotlib>=3.6,<3.8
 pillow>=9.4,<11.0
-cdsapi>=0.6.1
+cdsapi==0.6.1
 pytest>=7.4,<8.4
 typing_extensions>=4.5.0
-
-# GraphCast backend (Python 3.8 compatible versions)
 gcsfs>=2023.6.0,<2024.3.0
 dm-haiku>=0.0.10,<0.0.13
 dm-tree>=0.1.8
 chex>=0.1.7,<0.1.86
 jraph>=0.0.6.dev0
-dinosaur-dycore>=1.0.0
 jax==0.4.10
 jaxlib==0.4.10
+onnxruntime-gpu>=1.15,<1.19 ; sys_platform == "linux"
+onnxruntime>=1.15,<1.19 ; sys_platform != "linux"
+torch>=2.0,<2.5
 gdm-xarray-jax @ git+https://github.com/google-deepmind/xarray_jax.git@v0.1.1
 graphcast @ git+https://github.com/google-deepmind/graphcast.git
-
-# Pangu-Weather (ONNX) & FourCastNet (PyTorch) for Python 3.8
-onnxruntime-gpu>=1.15,<1.20 ; sys_platform == "linux"
-onnxruntime>=1.15,<1.20 ; sys_platform != "linux"
-torch>=2.0,<2.5
