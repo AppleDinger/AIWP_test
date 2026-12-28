@@ -42,14 +42,18 @@ Record these 3 values to select in the GUI dropdowns on your Windows 11 PC:
    - Non-interactive / dry-run options: `--models 0 --target-os "Linux x86_64 (HPC)" --python-version 3.11 --jax-target jax[cuda12]`, `--force-wheels`, `--dry-run`.
    - Cross-downloads Linux `manylinux` wheels right from Windows 11, skips existing files on reruns, and reports `[PASS] ALL SETUP DOWNLOADS COMPLETE`.
 
-3. **Download ERA5 data for 1 year (6-hourly single levels + 6-hourly pressure levels, monthly GRIBs):**
-   - **Option A — Submit missing monthly requests for a year concurrently (fastest CDS queue):**
+3. **Download ERA5 data (6-hourly or complete all-GraphCast-models 10-year archive):**
+   - **Option A — Submit missing monthly requests for 1 year or all 10 years (`2017-2026`) concurrently:**
      ```cmd
      python scripts\submit_cds_year.py
      python scripts\submit_cds_year.py --no-gui --year 2017 --workers 6
      python scripts\submit_cds_year.py --no-gui --year 2017 --dry-run
      ```
-     Opens a GUI showing **Years Requested / On Disk** and a **Year** dropdown; checks DNS connectivity, skips any month already on disk (including full-year `era5_single_<YEAR>.grib`) or marked downloaded/transferred in `era5_tracking.json`, and updates tracking safely across worker threads.
+     For **all 10 years (`2017-2026`) at once** on HPC with **all GraphCast models** (`GraphCast` 37-level + `GraphCast_operational` + `GraphCast_small`) and no `~/.cdsapirc` on the HPC:
+     ```bash
+     python scripts/submit_cds_year.py --years 2017-2026 --all-models --no-gui --workers 6 --cds-key "<36-char-CDSAPI_KEY>"
+     ```
+     Opens a GUI showing **Years Requested / On Disk** and a **Year** dropdown; checks DNS connectivity, skips any month already on disk (or marked downloaded/transferred in `era5_tracking.json` unless `--ignore-tracking` / `--all-models` is used), and updates tracking safely across worker threads.
    - **Option B — Download one month at a time (for 200 GB disk -> 5 TB drive staging):**
      ```cmd
      python scripts\download_era5_yearly.py

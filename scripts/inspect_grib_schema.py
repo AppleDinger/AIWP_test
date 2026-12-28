@@ -20,6 +20,11 @@ import xarray as xr
 EXPECTED_PRESSURE_LEVELS_HPA = (
     50, 100, 150, 200, 250, 300, 400, 500, 600, 700, 850, 925, 1000,
 )
+EXPECTED_PRESSURE_LEVELS_37_HPA = (
+    1, 2, 3, 5, 7, 10, 20, 30, 50, 70, 100, 125, 150, 175, 200, 225, 250, 300,
+    350, 400, 450, 500, 550, 600, 650, 700, 750, 775, 800, 825, 850, 875, 900,
+    925, 950, 975, 1000,
+)
 
 # cfgrib shortName -> GraphCast canonical variable name
 SINGLE_VAR_MAP = {
@@ -141,6 +146,7 @@ def validate_and_bridge(
     init_time: np.datetime64 | None = None,
     target_resolution_deg: float | None = None,
     lead_steps: int = 0,
+    target_levels: Iterable[int] | None = None,
 ) -> tuple[xr.Dataset | None, ValidationReport]:
     """Validate ERA5 single + pressure datasets and build a GraphCast-aligned slice."""
     errors: list[str] = []
@@ -157,14 +163,20 @@ def validate_and_bridge(
         if short_name not in ds_p.data_vars:
             errors.append(f"Missing pressure-level variable: {short_name}")
 
-    # 2. Check pressure levels
+    # 2. Check pressure levels (supports 13-level or 37-level datasets; subsets 37 -> 13 if requested)
     if "level" not in ds_p.coords:
         errors.append("Missing pressure coordinate ('level' / 'isobaricInhPa').")
     else:
         levels = tuple(int(round(v)) for v in ds_p["level"].values)
-        if levels != EXPECTED_PRESSURE_LEVELS_HPA:
+        if target_levels is not None:
+            wanted = tuple(int(v) for v in target_levels)
+            if not set(wanted).issubset(levels):
+                errors.append(f"Pressure levels mismatch: got {levels}, expected {wanted}")
+            elif levels != wanted:
+                ds_p = ds_p.sel(level=list(wanted))
+        elif levels not in (EXPECTED_PRESSURE_LEVELS_HPA, EXPECTED_PRESSURE_LEVELS_37_HPA):
             errors.append(
-                f"Pressure levels mismatch: got {levels}, expected {EXPECTED_PRESSURE_LEVELS_HPA}"
+                f"Pressure levels mismatch: got {levels}, expected {EXPECTED_PRESSURE_LEVELS_HPA} or 37-level ERA5"
             )
 
     # 3. Check 6-hour lookback alignment: need [t - 6h, t] plus hourly tp for (t-11h..t]
@@ -250,14 +262,22 @@ def main() -> int:
     parser.add_argument("--pressure", type=Path, required=True, help="Path to pressure-level .grib")
     parser.add_argument("--init-time", type=str, default=None, help="ISO timestamp for t (default: latest common)")
     parser.add_argument("--target-deg", type=float, default=None, help="Optional regrid resolution (e.g. 1.0)")
+    parser.add_argument("--levels", type=int, choices=[13, 37], default=None, help="Optional pressure-level subset (13 or 37)")
     parser.add_argument("--out-nc", type=Path, default=None, help="Optional output NetCDF path")
     args = parser.parse_args()
 
     ds_s = open_grib_no_idx(args.single)
     ds_p = open_grib_no_idx(args.pressure)
     init_t = np.datetime64(args.init_time, "ns") if args.init_time else None
+    target_levels = (
+        EXPECTED_PRESSURE_LEVELS_HPA
+        if args.levels == 13
+        else (EXPECTED_PRESSURE_LEVELS_37_HPA if args.levels == 37 else None)
+    )
 
-    bridged, report = validate_and_bridge(ds_s, ds_p, init_time=init_t, target_resolution_deg=args.target_deg)
+    bridged, report = validate_and_bridge(
+        ds_s, ds_p, init_time=init_t, target_resolution_deg=args.target_deg, target_levels=target_levels
+    )
     for w in report.warnings:
         print(f"[WARN] {w}")
     if not report.ok or bridged is None:

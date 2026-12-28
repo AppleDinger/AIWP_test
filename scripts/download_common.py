@@ -37,6 +37,17 @@ PRESSURE_LEVELS_13 = [
     "50", "100", "150", "200", "250", "300",
     "400", "500", "600", "700", "850", "925", "1000",
 ]
+PRESSURE_LEVELS_37 = [
+    "1", "2", "3", "5", "7", "10", "20", "30", "50", "70",
+    "100", "125", "150", "175", "200", "225", "250", "300",
+    "350", "400", "450", "500", "550", "600", "650", "700",
+    "750", "775", "800", "825", "850", "875", "900", "925",
+    "950", "975", "1000",
+]
+STATIC_VARS = [
+    "geopotential",
+    "land_sea_mask",
+]
 SINGLE_VARS = [
     "10m_u_component_of_wind",
     "10m_v_component_of_wind",
@@ -137,17 +148,40 @@ def gui_available() -> bool:
         return False
 
 
-def ensure_cds_credentials() -> None:
+def _validate_cds_key(key: str) -> str:
+    key = key.strip()
+    if len(key) != 36 or ":" in key:
+        raise ValueError(f"Invalid CDS API key (length={len(key)}, expected 36-char UUID without ':').")
+    return key
+
+
+def ensure_cds_credentials(cds_key: str | None = None, allow_prompt: bool = True) -> None:
     cdsapirc_path = Path.home() / ".cdsapirc"
     url = os.environ.get("CDSAPI_URL", "").strip() or "https://cds.climate.copernicus.eu/api"
 
-    if os.environ.get("CDSAPI_KEY", "").strip():
+    if cds_key and cds_key.strip():
+        key = _validate_cds_key(cds_key)
+        os.environ["CDSAPI_URL"] = url
+        os.environ["CDSAPI_KEY"] = key
         return
+
+    env_key = os.environ.get("CDSAPI_KEY", "").strip()
+    if env_key:
+        _validate_cds_key(env_key)
+        os.environ.setdefault("CDSAPI_URL", url)
+        return
+
     if is_nonempty(cdsapirc_path):
         return
 
     key = _read_dotenv_key(ROOT_DIR / ".env")
-    if not key and gui_available():
+    if key:
+        key = _validate_cds_key(key)
+        os.environ["CDSAPI_URL"] = url
+        os.environ["CDSAPI_KEY"] = key
+        return
+
+    if not key and allow_prompt and gui_available():
         import tkinter as tk
         from tkinter import simpledialog
         root = tk.Tk()
@@ -162,14 +196,15 @@ def ensure_cds_credentials() -> None:
             or ""
         ).strip()
         root.destroy()
-    if not key:
+    if not key and allow_prompt and sys.stdin.isatty():
         key = getpass.getpass(
             "Enter your CDS API key (from https://cds.climate.copernicus.eu/profile): "
         ).strip()
     if not key:
-        raise RuntimeError("Missing CDSAPI_KEY. Set CDSAPI_KEY in .env / ~/.cdsapirc or enter it when prompted.")
-    if len(key) != 36 or ":" in key:
-        raise ValueError(f"Invalid CDS API key (length={len(key)}, expected 36-char UUID without ':').")
+        raise RuntimeError(
+            "Missing CDSAPI_KEY. Pass --cds-key <KEY>, set CDSAPI_KEY env var, or configure ~/.cdsapirc / .env."
+        )
+    key = _validate_cds_key(key)
 
     cdsapirc_path.write_text(f"url: {url}\nkey: {key}\n", encoding="utf-8")
     try:
@@ -227,6 +262,19 @@ def build_era5_request(
 
     req["pressure_level"] = pressure_levels if pressure_levels is not None else PRESSURE_LEVELS_13
     return "reanalysis-era5-pressure-levels", req
+
+
+def build_static_era5_request(grid: list[str] | None = None) -> tuple[str, dict]:
+    """Build (cds_dataset_name, request_payload) for static 0.25-deg orography & land-sea mask."""
+    return build_era5_request(
+        "single",
+        2017,
+        ["01"],
+        days=["01"],
+        hours=["00:00"],
+        grid=grid,
+        variables=STATIC_VARS,
+    )
 
 
 def download_cds_grib(

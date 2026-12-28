@@ -6,7 +6,12 @@ import xarray as xr
 import inspect_grib_schema as bridge
 
 
-def _make_synthetic_era5(include_all_levels: bool = True, pressure_step_hours: int = 1, single_step_hours: int = 1):
+def _make_synthetic_era5(
+    include_all_levels: bool = True,
+    pressure_step_hours: int = 1,
+    single_step_hours: int = 1,
+    use_37_levels: bool = False,
+):
     times_s = np.array(
         [np.datetime64("2024-01-01T00:00:00") + np.timedelta64(h, "h") for h in range(0, 48, single_step_hours)],
         dtype="datetime64[ns]",
@@ -17,11 +22,12 @@ def _make_synthetic_era5(include_all_levels: bool = True, pressure_step_hours: i
     )
     lat = np.linspace(90.0, -90.0, 19)  # descending, like raw ERA5 GRIB
     lon = np.linspace(0.0, 350.0, 36)
-    levels = (
-        list(bridge.EXPECTED_PRESSURE_LEVELS_HPA)
-        if include_all_levels
-        else [500, 850, 1000]
-    )
+    if use_37_levels:
+        levels = list(bridge.EXPECTED_PRESSURE_LEVELS_37_HPA)
+    elif include_all_levels:
+        levels = list(bridge.EXPECTED_PRESSURE_LEVELS_HPA)
+    else:
+        levels = [500, 850, 1000]
 
     s_data = {
         "t2m": (("time", "latitude", "longitude"), np.full((len(times_s), len(lat), len(lon)), 290.0)),
@@ -112,3 +118,24 @@ def test_bridge_fails_on_missing_pressure_levels():
     assert not report.ok
     assert bridged is None
     assert any("Pressure levels mismatch" in e for e in report.errors)
+
+
+def test_bridge_37_levels_and_subset_to_13():
+    ds_s, ds_p = _make_synthetic_era5(use_37_levels=True, pressure_step_hours=6)
+    bridged_37, report_37 = bridge.validate_and_bridge(
+        ds_s, ds_p, init_time=np.datetime64("2024-01-01T18:00:00"), lead_steps=4
+    )
+    assert report_37.ok, report_37.errors
+    assert bridged_37 is not None
+    assert bridged_37.sizes["level"] == 37
+
+    bridged_13, report_13 = bridge.validate_and_bridge(
+        ds_s,
+        ds_p,
+        init_time=np.datetime64("2024-01-01T18:00:00"),
+        lead_steps=4,
+        target_levels=bridge.EXPECTED_PRESSURE_LEVELS_HPA,
+    )
+    assert report_13.ok, report_13.errors
+    assert bridged_13 is not None
+    assert list(bridged_13["level"].values) == list(bridge.EXPECTED_PRESSURE_LEVELS_HPA)

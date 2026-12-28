@@ -47,6 +47,12 @@ from download_common import (
 MODEL_FILES = {
     "small": (Path(FALLBACK_MODELS[0]).name, 1.0),
     "operational": (Path(FALLBACK_MODELS[2]).name, None),
+    "graphcast": (Path(FALLBACK_MODELS[1]).name, None),
+}
+MODEL_LEVELS = {
+    "small": bridge.EXPECTED_PRESSURE_LEVELS_HPA,
+    "operational": bridge.EXPECTED_PRESSURE_LEVELS_HPA,
+    "graphcast": bridge.EXPECTED_PRESSURE_LEVELS_37_HPA,
 }
 
 STATS_FILES = [Path(s).name for s in GCS_STATS_AND_SAMPLE]
@@ -111,6 +117,7 @@ def _load_slice_for_window(
     t_init: dt.datetime,
     lead_steps: int,
     target_deg: float | None,
+    target_levels: tuple[int, ...] | None = None,
 ) -> xr.Dataset:
     t_first = t_init - dt.timedelta(hours=12)
     t_last = t_init + dt.timedelta(hours=6 * lead_steps)
@@ -145,6 +152,7 @@ def _load_slice_for_window(
         init_time=np.datetime64(t_init, "ns"),
         lead_steps=lead_steps,
         target_resolution_deg=target_deg,
+        target_levels=target_levels,
     )
     if not report.ok or bridged is None:
         raise RuntimeError(f"Validation failed at {t_init.isoformat()}: {report.errors}")
@@ -524,7 +532,15 @@ def run_study(
         batches = [
             _build_batch(
                 sample_template,
-                _load_slice_for_window(datasets_dir, single_cache, press_cache, t_init, lead_steps, target_deg),
+                _load_slice_for_window(
+                    datasets_dir,
+                    single_cache,
+                    press_cache,
+                    t_init,
+                    lead_steps,
+                    target_deg,
+                    target_levels=MODEL_LEVELS[model_key],
+                ),
                 data_utils,
             )
             for t_init in chunk_inits
@@ -829,7 +845,7 @@ def main() -> int:
     parser.add_argument("--range", default=None, help="Date range ddmmyy-ddmmyy (prompts interactively if omitted)")
     parser.add_argument("--days", type=int, default=10, help="Window size x in days (predict next x days, default: 10)")
     parser.add_argument("--stride-days", type=int, default=None, help="Step between windows in days (default: --days)")
-    parser.add_argument("--model", choices=list(MODEL_FILES.keys()), default="operational", help="operational (0.25 deg) or small (1.0 deg)")
+    parser.add_argument("--model", choices=list(MODEL_FILES.keys()), default="operational", help="operational (0.25 deg, 13L), graphcast (0.25 deg, 37L), or small (1.0 deg, 13L)")
     parser.add_argument("--batch-size", type=int, default=1, help="Parallel forecast windows per GPU batch (e.g. 2-4 on H100)")
     parser.add_argument("--num-shards", type=int, default=1, help="Total parallel workers/GPUs for Slurm array sharding")
     parser.add_argument("--shard-id", type=int, default=0, help="0-indexed worker/GPU shard ID")
