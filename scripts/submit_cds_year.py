@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
+import os
 import socket
 import sys
 import time
@@ -178,11 +179,16 @@ def submit_downloads(
 
     ensure_cdsapi()
     ensure_cds_credentials(cds_key=cds_key, non_interactive=non_interactive)
-    try:
-        socket.getaddrinfo("cds.climate.copernicus.eu", 443)
-    except OSError as exc:
-        print(f"[FAIL] Cannot resolve cds.climate.copernicus.eu ({exc}). Check network/DNS.")
-        return False
+    has_proxy = any(os.environ.get(v) for v in ("https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY"))
+    if not has_proxy:
+        try:
+            socket.getaddrinfo("cds.climate.copernicus.eu", 443)
+        except OSError as exc:
+            print(
+                f"[FAIL] Cannot resolve cds.climate.copernicus.eu ({exc}). "
+                "If this HPC uses a proxy, set HTTPS_PROXY/https_proxy; if air-gapped, run submit_cds_year.py on an internet-connected machine and transfer datasets/."
+            )
+            return False
 
     _record_requested_years(years)
 
