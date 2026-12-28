@@ -118,4 +118,5 @@ Evaluates GraphCast predictions vs. ERA5 truth across any `ddmmyy-ddmmyy` date r
 - `eval_study_<range>_results.csv` — per-step `rmse`, `mae`, `bias`, `pred_mean`, `truth_mean` for `t2m_C`, `msl_hPa`, `z500`, `wind10m_ms`, `tp6h_mm`
 - `eval_study_<range>_summary.json` — aggregated metrics per variable
 - `eval_study_<range>_timeseries.png` — static Prediction vs. ERA5 Truth plot
+- `eval_study_<range>_map.png` — 3×3 spatial map (`Pred` | `Truth` | `Error`) for `t2m`, `msl`, and `z500`
 - `eval_study_<range>_interactive.html` — self-contained offline HTML plot with Smooth, Crop, and RMSE Highlight sliders

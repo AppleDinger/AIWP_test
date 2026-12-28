@@ -218,6 +218,9 @@ def validate_and_bridge(
         out_vars[gc_name] = ds_p[short_name].sel(time=required_times).rename(gc_name)
 
     bridged = xr.Dataset(out_vars)
+    extra_coords = [c for c in bridged.coords if c not in ("time", "lat", "lon", "level")]
+    if extra_coords:
+        bridged = bridged.drop_vars(extra_coords)
 
     # Optional downsample (e.g., 0.25 deg -> 1.0 deg for GraphCast_small on Colab)
     if target_resolution_deg is not None:

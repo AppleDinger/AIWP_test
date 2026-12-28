@@ -162,14 +162,20 @@ def _build_batch(sample_template: xr.Dataset, bridged: xr.Dataset, data_utils) -
         tmpl = sample_template
 
     ds = bridged.expand_dims(batch=1)
+    extra_coords = [c for c in ds.coords if c not in ("batch", "time", "lat", "lon", "level")]
+    if extra_coords:
+        ds = ds.drop_vars(extra_coords)
     for static_var in ("geopotential_at_surface", "land_sea_mask"):
         if static_var in tmpl:
-            ds[static_var] = tmpl[static_var].isel(batch=0, drop=True)
+            da = tmpl[static_var]
+            ds[static_var] = da.isel(batch=0, drop=True) if "batch" in da.dims else da
 
     times = ds["time"].values
     rel_times = (times - times[1]).astype("timedelta64[ns]")
-    ds = ds.assign_coords(time=("time", rel_times))
-    ds["datetime"] = (("batch", "time"), times[np.newaxis, :])
+    ds = ds.assign_coords(
+        time=("time", rel_times),
+        datetime=(("batch", "time"), times[np.newaxis, :]),
+    )
 
     if hasattr(data_utils, "add_tisr_var"):
         data_utils.add_tisr_var(ds)
@@ -212,6 +218,38 @@ def _extract_metrics(pred: xr.Dataset, truth: xr.Dataset, init_dt: dt.datetime) 
                 "bias": round(float(diff.mean()), 4),
             })
     return rows
+
+
+def _save_spatial_map(
+    pred_step: xr.Dataset,
+    truth_step: xr.Dataset,
+    out_dir: Path,
+    tag: str,
+    label: str,
+) -> Path:
+    """Save a 3x3 spatial map (Pred | Truth | Error) for t2m, msl, and z500."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    fields = [
+        ("2m Temp (C)", pred_step["2m_temperature"] - 273.15, truth_step["2m_temperature"] - 273.15, "RdYlBu_r", (-40, 40), 10.0),
+        ("MSL Pressure (hPa)", pred_step["mean_sea_level_pressure"] / 100.0, truth_step["mean_sea_level_pressure"] / 100.0, "viridis", None, 10.0),
+        ("Z500 (m2/s2)", pred_step["geopotential"].sel(level=500), truth_step["geopotential"].sel(level=500), "viridis", None, 500.0),
+    ]
+    fig, axes = plt.subplots(len(fields), 3, figsize=(16, 4.2 * len(fields)))
+    for row_idx, (title, p_da, t_da, cmap, vlims, err_lim) in enumerate(fields):
+        vmin, vmax = vlims if vlims is not None else (float(t_da.min()), float(t_da.max()))
+        err_da = p_da - t_da
+        p_da.plot(ax=axes[row_idx, 0], cmap=cmap, vmin=vmin, vmax=vmax)
+        axes[row_idx, 0].set_title(f"Pred {title} ({label})")
+        t_da.plot(ax=axes[row_idx, 1], cmap=cmap, vmin=vmin, vmax=vmax)
+        axes[row_idx, 1].set_title(f"ERA5 Truth {title}")
+        err_da.plot(ax=axes[row_idx, 2], cmap="bwr", vmin=-err_lim, vmax=err_lim)
+        axes[row_idx, 2].set_title(f"Error: Pred - Truth ({title})")
+    fig.tight_layout()
+    map_path = out_dir / f"eval_study_{tag}_map.png"
+    fig.savefig(map_path, dpi=150)
+    plt.close(fig)
+    print(f"  - {map_path}")
+    return map_path
 
 
 def _write_outputs(rows: list[dict], out_dir: Path, tag: str) -> None:
@@ -453,7 +491,9 @@ def run_study(
         return predictor(inputs, targets_template=targets_template, forcings=forcings)
 
     init_jitted = jax.jit(
-        lambda rng, i, t, f: run_forward.apply(params, {}, rng, model_config, task_config, i, t, f)[0]
+        lambda rng, inputs, targets_template, forcings: run_forward.apply(
+            params, {}, rng, model_config, task_config, inputs, targets_template, forcings
+        )[0]
     )
 
     lead_steps = x_days * 4
@@ -472,6 +512,9 @@ def run_study(
     single_cache: dict[Path, xr.Dataset] = {}
     press_cache: dict[tuple[int, int], xr.Dataset] = {}
     all_rows: list[dict] = []
+    last_pred: xr.Dataset | None = None
+    last_truth: xr.Dataset | None = None
+    last_init: dt.datetime | None = None
 
     for b_start in range(0, len(shard_inits), batch_size):
         chunk_inits = shard_inits[b_start : b_start + batch_size]
@@ -494,7 +537,7 @@ def run_study(
             **dataclasses.asdict(task_config),
         )
         preds = rollout.chunked_prediction(
-            functools.partial(init_jitted, jax.random.PRNGKey(0)),
+            init_jitted,
             rng=jax.random.PRNGKey(0),
             inputs=inputs,
             targets_template=targets * np.nan,
@@ -502,11 +545,17 @@ def run_study(
         )
         for idx, t_init in enumerate(chunk_inits):
             all_rows.extend(_extract_metrics(preds.isel(batch=idx), targets.isel(batch=idx), t_init))
+        last_pred = preds.isel(batch=-1, time=-1)
+        last_truth = targets.isel(batch=-1, time=-1)
+        last_init = chunk_inits[-1]
 
     tag = range_str.replace("-", "_")
     if num_shards > 1:
         tag = f"{tag}_shard{shard_id}of{num_shards}"
     _write_outputs(all_rows, out_dir, tag)
+    if last_pred is not None and last_truth is not None and last_init is not None:
+        valid_str = (last_init + dt.timedelta(days=x_days)).strftime("%Y-%m-%d")
+        _save_spatial_map(last_pred, last_truth, out_dir, tag, f"{valid_str} +{x_days}d")
     return 0
 
 

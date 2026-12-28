@@ -208,11 +208,13 @@ def run_poc(
         return predictor(inputs, targets_template=targets_template, forcings=forcings)
 
     init_jitted = jax.jit(
-        lambda rng, i, t, f: run_forward.apply(params, {}, rng, model_config, task_config, i, t, f)[0]
+        lambda rng, inputs, targets_template, forcings: run_forward.apply(
+            params, {}, rng, model_config, task_config, inputs, targets_template, forcings
+        )[0]
     )
 
     predictions = rollout.chunked_prediction(
-        functools.partial(init_jitted, jax.random.PRNGKey(0)),
+        init_jitted,
         rng=jax.random.PRNGKey(0),
         inputs=inputs,
         targets_template=targets * np.nan,

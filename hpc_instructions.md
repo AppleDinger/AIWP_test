@@ -172,6 +172,7 @@ cat outputs/eval_study_*_summary.json
 | `eval_study_<range>_results.csv` | Per-step `rmse`, `mae`, `bias`, `pred_mean`, `truth_mean` for `t2m_C`, `msl_hPa`, `z500`, `wind10m_ms`, `tp6h_mm` |
 | `eval_study_<range>_summary.json` | Aggregated mean metrics per variable |
 | `eval_study_<range>_timeseries.png` | Static Prediction vs. ERA5 Truth time-series plot (rendered headlessly) |
+| `eval_study_<range>_map.png` | 3×3 spatial map (`Pred` \| `Truth` \| `Error`) for `t2m`, `msl`, and `z500` |
 | `eval_study_<range>_interactive.html` | Self-contained offline HTML viewer (open in any PC browser — Smooth, Crop, and RMSE Highlight sliders) |
 | `graphcast_poc_pred.nc` / `graphcast_poc_t2m.png` | Single-case PoC prediction NetCDF and 3-panel 2m temperature plot |
 
