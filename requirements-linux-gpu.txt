@@ -1,0 +1,32 @@
+# Linux HPC GPU environment (Target Python: 3.10, 3.11, or 3.12 — NEVER 3.13/3.14)
+# NOTE: Do not guess CUDA12 vs CUDA13 on Windows. Run `bash linux_hpc/hpc_probe.sh` on the target
+# HPC node first, then build the wheelhouse with `python linux_hpc/download_setup_bundle.py --cuda auto|cuda12|cuda13`.
+cdsapi>=0.7.0
+numpy>=1.26,<3.0
+xarray>=2024.1.0,<=2026.2.0
+cfgrib>=0.9.10
+eccodes>=1.6.0
+netCDF4>=1.6.0
+h5netcdf>=1.3.0
+zarr>=2.16.0,<3.0
+pandas>=2.1.0
+scipy>=1.11.0
+matplotlib>=3.8.0
+pillow>=10.0.0
+pytest>=8.0.0
+gcsfs>=2024.2.0
+dm-haiku>=0.0.12
+dm-tree>=0.1.8
+chex>=0.1.86
+jraph>=0.0.6.dev0
+dinosaur-dycore>=1.2.0
+jax[cuda12]>=0.4.28 ; sys_platform == "linux"
+jax>=0.4.28 ; sys_platform != "linux"
+gdm-xarray-jax @ git+https://github.com/google-deepmind/xarray_jax.git@v0.1.1
+graphcast @ git+https://github.com/google-deepmind/graphcast.git
+# Optional Google DeepMind WeatherNext (requires xarray<=2026.2.0; uncomment if using WeatherNext package):
+# weathernext @ git+https://github.com/google-deepmind/weathernext.git
+torch>=2.2.0
+onnxruntime-gpu>=1.17.0 ; sys_platform == "linux"
+onnxruntime>=1.17.0 ; sys_platform != "linux"
+earth2studio[fcn,pangu]>=0.4.0

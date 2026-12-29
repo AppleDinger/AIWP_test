@@ -1,12 +1,12 @@
-# Output, CSV, NetCDF, and Manifest Schema
+# Output, CSV, NetCDF/Zarr, and Manifest Schema
 
 Every model run writes a self-contained folder under `outputs/<model>/<run_id>/` (for example `outputs/graphcast/010124_310124_operational_h00_d10_s10/`).
 
 ---
 
-## 1. Canonical Variables (Debug-Friendly Names)
+## 1. Canonical Global Variables
 
-| Variable | Units | Definition | GraphCast | FourCastNet | Pangu-Weather |
+| Variable | Units | Definition | GraphCast (`gc_topmodel`) | FourCastNet | Pangu-Weather |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `temp_2m_C` | `degC` | 2-meter air temperature | Numeric | Numeric | Numeric |
 | `msl_pressure_hPa` | `hPa` | Mean sea-level pressure | Numeric | Numeric | Numeric |
@@ -18,7 +18,7 @@ Every model run writes a self-contained folder under `outputs/<model>/<run_id>/`
 
 ---
 
-## 2. `metrics.csv` Schema
+## 2. `metrics.csv` Schema (with Windows File-Lock Fallback)
 
 Columns:
 ```text
@@ -27,10 +27,11 @@ model,variant,init_time,valid_time,lead_hours,variable,pred_mean,truth_mean,rmse
 
 - **`acc`:** Always written as `NaN` (reserved/optional for future climatology-backed ACC runs; documented in `manifest.json` and `summary.json`).
 - **`precip_6h_mm`:** Kept as a row in every model's CSV. For Pangu (and FourCastNet without `tp`), `pred_mean`, `rmse`, `mae`, and `bias` are written as `NA`, while `truth_mean` is populated from ERA5 truth when available.
+- **Windows Excel `PermissionError` Fallback:** If `metrics.csv` (or comparison CSVs) is locked open in Excel on Windows, `write_csv_with_fallback()` automatically writes `metrics_<YYYYMMDD_HHMMSS>.csv` and records the exact filename in `manifest.json["artifacts"]["metrics_csv"]`.
 
 ---
 
-## 3. `forecast.nc` Schema
+## 3. `forecast.nc` (and Optional `forecast.zarr`) Schema
 
 - **Dimensions:** `(init_time, lead_hours, lat, lon)`
 - **Coordinates:**
@@ -38,7 +39,8 @@ model,variant,init_time,valid_time,lead_hours,variable,pred_mean,truth_mean,rmse
   - `lead_hours` (`int32`, e.g. `6, 12, ..., 240`)
   - `valid_time(init_time, lead_hours)` (`datetime64[ns]`)
   - `lat` (ascending `-90..90`), `lon` (ascending `0..360`)
-- **Data variables:** All 7 canonical variables (`precip_6h_mm` is filled with `NaN` with a metadata note when unsupported).
+- **Data variables:** All 7 canonical variables stored as `float32` (`precip_6h_mm` is filled with `NaN` with a metadata note when unsupported).
+- Pass `--zarr` to `linux_hpc/run_model.py` to also write `forecast.zarr` alongside `forecast.nc`.
 
 ---
 
@@ -48,5 +50,5 @@ model,variant,init_time,valid_time,lead_hours,variable,pred_mean,truth_mean,rmse
 - `plots/` inside the model run directory contains:
   - `timeseries.png` — Pred vs. ERA5 Truth global means across forecast steps.
   - `lead_metrics.png` — RMSE and MAE vs. `lead_hours` for all evaluated variables.
-  - `spatial_step_final.png` — 3-column `Pred | Truth | Error` spatial map for `temp_2m_C`, `msl_pressure_hPa`, `geopotential_500hPa_m2s2`, and `wind_10m_speed_ms`.
+  - `spatial_step_final.png` — 3-column `Pred | Truth | Error` global spatial map for `temp_2m_C`, `msl_pressure_hPa`, `geopotential_500hPa_m2s2`, and `wind_10m_speed_ms`.
   - `interactive.html` — Offline interactive HTML plot with Smooth, Crop, and RMSE Highlight sliders.

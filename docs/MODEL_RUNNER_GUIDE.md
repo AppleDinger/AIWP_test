@@ -1,6 +1,6 @@
-# Unified Model Runner Guide (`scripts/run_model.py`)
+# Unified Model Runner Guide (`linux_hpc/run_model.py`)
 
-`scripts/run_model.py` is the **single entrypoint** for executing or importing individual model runs (`graphcast`, `fourcastnet`, or `pangu`). It runs **one model per invocation** and writes standardized metrics, NetCDF forecasts, manifests, and individual plots to `outputs/<model>/<run_id>/`.
+`linux_hpc/run_model.py` is the **single entrypoint** for executing or importing individual global model runs (`graphcast` / `gc_topmodel`, `fourcastnet`, or `pangu`). It runs **one model per invocation** and writes standardized metrics, NetCDF (and optional Zarr) forecasts, manifests, and individual plots to `outputs/<model>/<run_id>/`.
 
 ---
 
@@ -9,13 +9,13 @@
 Run without flags to use guided terminal prompts (defaults shown in `[brackets]`):
 
 ```bash
-python scripts/run_model.py
+python linux_hpc/run_model.py
 ```
 
 Prompts in order:
-1. **Model selection:** `graphcast`, `fourcastnet`, or `pangu`.
+1. **Model selection:** `graphcast` (also accepts `--model gc_topmodel` CLI alias), `fourcastnet`, or `pangu`.
 2. **Variant / checkpoint:**
-   - `graphcast`: `operational` (`0.25°`, 13L), `graphcast` (`0.25°`, 37L), `small` (`1.0°`, 13L).
+   - `graphcast`: `operational` (`0.25°`, 13L — default), `graphcast` (`0.25°`, 37L), `small` (`1.0°`, 13L).
    - `fourcastnet`: `fcnv2_sm` (SFNO 73ch, `0.25°`), `fcn` (AFNO 26ch, `0.25°`).
    - `pangu`: `pangu24_6` (24h+6h cascade), `pangu24`, `pangu6` — plus optional prompt to import pre-computed Pangu NetCDF files instead of running ONNX.
 3. **Date range (`ddmmyy-ddmmyy`):** e.g. `010124-310124`.
@@ -33,20 +33,27 @@ With `--non-interactive`, missing `--model` or `--range` raises an error immedia
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `--model` | *(required)* | `graphcast`, `fourcastnet`, or `pangu` |
+| `--model` | *(required)* | `graphcast`, `gc_topmodel`, `fourcastnet`, or `pangu` |
 | `--variant` | model default | `operational`/`graphcast`/`small`, `fcnv2_sm`/`fcn`, `pangu24_6`/`pangu24`/`pangu6` |
-| `--range` | *(required)* | `ddmmyy-ddmmyy` window |
+| `--range` | *(required)* | `ddmmyy-ddmmyy` global evaluation window |
 | `--init-hour` | `00` | `00`, `06`, `12`, `18`, or `all` |
 | `--days` | `10` | Forecast lead horizon in days |
 | `--stride-days` | `--days` | Days between consecutive init dates |
 | `--batch-size` | `1` | Parallel forecast windows (GraphCast) |
 | `--precision` | `bf16` / `fp16` / `fp32` | `bf16` (GraphCast), `fp16` (FourCastNet), `fp32` (Pangu) |
-| `--device` | `auto` | `auto`, `cpu`, or `cuda:0` |
+| `--device` | `auto` | `auto` (uses GPU if available, otherwise falls back to CPU), `cpu`, or `cuda:0` |
 | `--seed` | `0` | Deterministic RNG seed |
+
+### CPU Fallback Behavior (All 3 Models)
+When `--device auto` finds no GPU—or when `--device cpu` is passed explicitly—every model falls back to CPU execution:
+- **GraphCast (`gc_topmodel`):** Sets `JAX_PLATFORMS=cpu` before importing JAX (use `--precision fp32` for faster CPU math; best paired with `--variant small` on low-RAM machines).
+- **FourCastNet:** Falls back to `torch.device("cpu")` and automatically disables `fp16` half-precision casting.
+- **Pangu-Weather:** Uses ONNX Runtime `CPUExecutionProvider` with memory-arena guards enabled.
 | `--num-shards` / `--shard-id` | `1` / `0` | Slurm array sharding |
 | `--auto-multi-gpu` | `false` | Fan out GraphCast across all detected GPUs and merge |
+| `--zarr` | `false` | Also write `forecast.zarr` alongside `forecast.nc` |
 | `--import-path` | `None` | Import external Pangu `.nc` file/folder (`--model pangu`) |
-| `--check-only` | `false` | Validate required weights + ERA5 GRIBs and exit |
+| `--check-only` | `false` | Validate env checks, weights, and ERA5 GRIBs and exit |
 | `--skip-plots` | `false` | Skip generating `plots/` inside the model run folder |
 | `--datasets-dir` | `datasets` / `datasets_2026` | Raw ERA5 GRIB directory |
 | `--cache-root` | `outputs` | Cache root (`gc_cache/`, `fcn_cache/`, `pangu_cache/`) |

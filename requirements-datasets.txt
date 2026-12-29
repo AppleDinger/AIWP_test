@@ -1,0 +1,4 @@
+# Minimal dependencies for Step 0 (Datasets First!)
+# Run right after `git clone` before installing any ML or GRIB frameworks:
+#   pip install -r requirements-datasets.txt
+cdsapi>=0.7.0
