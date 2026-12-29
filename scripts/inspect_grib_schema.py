@@ -40,7 +40,9 @@ OPTIONAL_SINGLE_VAR_MAP = {
     "sp": "surface_pressure",
     "sst": "sea_surface_temperature",
     "u100": "100m_u_component_of_wind",
+    "100u": "100m_u_component_of_wind",
     "v100": "100m_v_component_of_wind",
+    "100v": "100m_v_component_of_wind",
     "tcwv": "total_column_water_vapour",
 }
 
@@ -86,17 +88,18 @@ def open_grib_no_idx(path: Path) -> xr.Dataset:
         return dss[0]
 
     parts: list[xr.Dataset] = []
+    drop_scalar = ("step", "valid_time", "number", "surface", "meanSea", "heightAboveGround", "entireAtmosphere")
     for ds in dss:
         if "step" in ds.dims and "valid_time" in ds.coords:
             ds = ds.stack(_vt=("time", "step")).reset_index("_vt", drop=True)
             vt = ds["valid_time"].values
-            ds = ds.drop_vars([c for c in ("time", "step", "valid_time") if c in ds.coords])
+            ds = ds.drop_vars([c for c in ("time",) + drop_scalar if c in ds.coords])
             ds = ds.assign_coords(_vt=vt).rename({"_vt": "time"})
             ds = ds.sel(time=~np.isnat(ds["time"].values)).sortby("time").transpose("time", ...)
         else:
-            ds = ds.drop_vars([c for c in ("step", "valid_time") if c in ds.coords])
+            ds = ds.drop_vars([c for c in drop_scalar if c in ds.coords])
         parts.append(ds)
-    return xr.merge(parts, compat="override")
+    return xr.merge(parts, compat="override", join="outer")
 
 
 def _normalize_coords(ds: xr.Dataset) -> xr.Dataset:

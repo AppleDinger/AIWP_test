@@ -56,14 +56,36 @@ def check_required_files(
     return missing
 
 
-def _build_batch(sample_template: xr.Dataset, bridged: xr.Dataset, data_utils: Any) -> xr.Dataset:
+def _load_static_override(datasets_dir: Path) -> Optional[xr.Dataset]:
+    """Load native 0.25-deg ERA5 static fields (era5_static_025.grib) if present."""
+    static_grib = datasets_dir / "era5_static_025.grib"
+    if not is_nonempty(static_grib):
+        return None
+    ds_st = bridge._normalize_coords(bridge.open_grib_no_idx(static_grib))
+    if "time" in ds_st.dims:
+        ds_st = ds_st.isel(time=0, drop=True)
+    out = {}
+    if "z" in ds_st.data_vars:
+        out["geopotential_at_surface"] = ds_st["z"]
+    if "lsm" in ds_st.data_vars:
+        out["land_sea_mask"] = ds_st["lsm"]
+    return xr.Dataset(out) if len(out) == 2 else None
+
+
+def _build_batch(
+    sample_template: xr.Dataset,
+    bridged: xr.Dataset,
+    data_utils: Any,
+    static_override: Optional[xr.Dataset] = None,
+) -> xr.Dataset:
+    static_src = static_override if static_override is not None else sample_template
     if (
-        bridged.sizes["lat"] != sample_template.sizes["lat"]
-        or bridged.sizes["lon"] != sample_template.sizes["lon"]
+        bridged.sizes["lat"] != static_src.sizes["lat"]
+        or bridged.sizes["lon"] != static_src.sizes["lon"]
     ):
-        tmpl = sample_template.interp(lat=bridged["lat"], lon=bridged["lon"], method="linear")
+        tmpl = static_src.interp(lat=bridged["lat"], lon=bridged["lon"], method="linear")
     else:
-        tmpl = sample_template
+        tmpl = static_src
 
     ds = bridged.expand_dims(batch=1)
     extra_coords = [c for c in ds.coords if c not in ("batch", "time", "lat", "lon", "level")]
@@ -123,6 +145,7 @@ def run_graphcast(
     sample_template = xr.load_dataset(
         gc_dir / "source-era5_date-2022-01-01_res-1.0_levels-13_steps-01.nc"
     ).compute()
+    static_override = _load_static_override(datasets_dir)
 
     @hk.transform_with_state
     def run_forward(mc, tc, inputs, targets_template, forcings):
@@ -175,7 +198,7 @@ def run_graphcast(
             )
             if domain_info is None:
                 domain_info = infer_domain_info(truth_canon)
-            batches.append(_build_batch(sample_template, bridged, data_utils))
+            batches.append(_build_batch(sample_template, bridged, data_utils, static_override=static_override))
             truth_canons.append(truth_canon)
 
         combined_batch = batches[0] if len(batches) == 1 else xr.concat(batches, dim="batch")
