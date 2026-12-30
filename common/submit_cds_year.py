@@ -1,9 +1,14 @@
-"""Independent first-step global CDS ERA5 downloader (run immediately after cloning).
+"""Concurrent headless CDS ERA5 downloader with two-phase batch submit and transfer-aware tracking.
+
+Phase 1 submits ALL pending CDS requests up front (non-blocking `wait_until_complete=False`)
+and persists `request_id`s in `era5_pending_jobs.json`, so CDS processes all jobs server-side
+in parallel. Phase 2 runs concurrent download workers as jobs complete.
+
+Also checks `era5_tracking.json` for files marked downloaded/transferred that are missing
+from `datasets/`, and prompts the user to confirm whether to skip them or re-download (in case
+datasets were lost).
 
 Requires ONLY Python >= 3.8 + `cdsapi` (`pip install -r requirements-datasets.txt`).
-Does NOT import xarray, eccodes, jax, torch, or any ML model backend.
-With `--profile all` (default), downloads the complete global 0.25-deg superset
-for GraphCast (`gc_topmodel`), FourCastNet, and Pangu-Weather.
 """
 
 from __future__ import annotations
@@ -14,6 +19,7 @@ import json
 import os
 import socket
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -38,9 +44,15 @@ from common.download_common import (
     prompt_text,
     warn_if_cds_lag_applies,
 )
-from common.track_era5 import is_tracked_done, mark_downloaded
+from common.track_era5 import (
+    get_tracking_status,
+    mark_downloaded,
+    sync_from_datasets,
+)
 
 REQUESTED_LOG = ROOT_DIR / "era5_requested_years.json"
+PENDING_JOBS_FILE = ROOT_DIR / "era5_pending_jobs.json"
+_PENDING_LOCK = threading.Lock()
 
 
 def _load_requested_years() -> list[int]:
@@ -58,6 +70,38 @@ def _record_requested_years(years: list[int]) -> None:
     REQUESTED_LOG.write_text(json.dumps(merged), encoding="utf-8")
 
 
+def _load_pending_jobs(path: Path = PENDING_JOBS_FILE) -> dict[str, dict]:
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_pending_jobs(data: dict[str, dict], path: Path = PENDING_JOBS_FILE) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def _record_pending_job(dest: Path, dataset: str, request_id: str, path: Path = PENDING_JOBS_FILE) -> None:
+    with _PENDING_LOCK:
+        jobs = _load_pending_jobs(path)
+        jobs[str(dest.resolve())] = {"dataset": dataset, "request_id": request_id}
+        _save_pending_jobs(jobs, path)
+
+
+def _clear_pending_job(dest: Path, path: Path = PENDING_JOBS_FILE) -> None:
+    with _PENDING_LOCK:
+        jobs = _load_pending_jobs(path)
+        key = str(dest.resolve())
+        if key in jobs:
+            del jobs[key]
+            _save_pending_jobs(jobs, path)
+
+
 def _year_summary_lines(datasets_dir: Path) -> str:
     lines: list[str] = []
     req_years = _load_requested_years()
@@ -69,48 +113,69 @@ def _year_summary_lines(datasets_dir: Path) -> str:
         p_cnt = sum(
             is_nonempty(datasets_dir / "pressure_levels" / str(y) / f"era5_pressure_{y}_{m}.grib") for m in ALL_MONTHS
         )
-        if s_cnt or p_cnt or y in req_years:
+        s_xfer = sum(1 for m in ALL_MONTHS if get_tracking_status(y, m, "single")[1])
+        p_xfer = sum(1 for m in ALL_MONTHS if get_tracking_status(y, m, "pressure")[1])
+        if s_cnt or p_cnt or s_xfer or p_xfer or y in req_years:
             tag = " (requested)" if y in req_years else ""
-            lines.append(f"  {y}: single {s_cnt}/12, pressure {p_cnt}/12{tag}")
-    return "\n".join(lines) if lines else "  No years requested or downloaded in this directory yet."
+            xfer_note = f" | tracked_xfer: S={s_xfer}/12, P={p_xfer}/12" if (s_xfer or p_xfer) else ""
+            lines.append(f"  {y}: on_disk S={s_cnt}/12, P={p_cnt}/12{xfer_note}{tag}")
+    return "\n".join(lines) if lines else "  No years requested, tracked, or downloaded in this directory yet."
 
 
-def _build_tasks(
+TaskItem = tuple[str, dict, Path, tuple[int, str, str]]
+
+
+def collect_tasks_with_tracking(
     datasets_dir: Path,
     years: list[int],
     months: list[str],
     profile: str,
     ignore_tracking: bool = False,
     force: bool = False,
-) -> list[tuple[str, dict, Path, tuple[int, str, str]]]:
+    non_interactive: bool = False,
+) -> list[TaskItem]:
+    """Build download tasks, confirming with user before skipping missing files marked downloaded/transferred."""
     cfg = DATA_PROFILES[profile]
-    tasks: list[tuple[str, dict, Path, tuple[int, str, str]]] = []
+    if not ignore_tracking and datasets_dir.exists():
+        sync_from_datasets(datasets_dir)
+
+    needed_tasks: list[TaskItem] = []
+    tracked_missing: list[tuple[TaskItem, bool, bool]] = []
 
     if cfg["include_static"]:
         static_path = datasets_dir / "era5_static_025.grib"
         if force or not is_nonempty(static_path):
             ds_st, req_st = build_static_era5_request()
-            tasks.append((ds_st, req_st, static_path, (2017, "static", "01")))
+            item: TaskItem = (ds_st, req_st, static_path, (2017, "static", "01"))
+            dl, xfer = get_tracking_status(2017, "01", "static")
+            if (not ignore_tracking) and (not force) and (dl or xfer):
+                tracked_missing.append((item, dl, xfer))
+            else:
+                needed_tasks.append(item)
 
     for year in years:
         y_str = str(year)
-        full_single = (not ignore_tracking) and is_nonempty(datasets_dir / "single_levels" / f"era5_single_{year}.grib")
+        full_single = (not force) and is_nonempty(datasets_dir / "single_levels" / f"era5_single_{year}.grib")
         for m in months:
-            sp = datasets_dir / "single_levels" / y_str / f"era5_single_{year}_{m}.grib"
-            s_tracked = (not ignore_tracking) and is_tracked_done(year, m, "single")
-            if not full_single and not s_tracked and (force or not is_nonempty(sp)):
-                ds_s, req_s = build_era5_request(
-                    "single",
-                    year,
-                    [m],
-                    hours=cfg["single_hours"],
-                    variables=cfg["single_vars"],
-                )
-                tasks.append((ds_s, req_s, sp, (year, "single", m)))
+            if not full_single:
+                sp = datasets_dir / "single_levels" / y_str / f"era5_single_{year}_{m}.grib"
+                if force or not is_nonempty(sp):
+                    ds_s, req_s = build_era5_request(
+                        "single",
+                        year,
+                        [m],
+                        hours=cfg["single_hours"],
+                        variables=cfg["single_vars"],
+                    )
+                    item_s: TaskItem = (ds_s, req_s, sp, (year, "single", m))
+                    dl, xfer = get_tracking_status(year, m, "single")
+                    if (not ignore_tracking) and (not force) and (dl or xfer):
+                        tracked_missing.append((item_s, dl, xfer))
+                    else:
+                        needed_tasks.append(item_s)
 
             pp = datasets_dir / "pressure_levels" / y_str / f"era5_pressure_{year}_{m}.grib"
-            p_tracked = (not ignore_tracking) and is_tracked_done(year, m, "pressure")
-            if not p_tracked and (force or not is_nonempty(pp)):
+            if force or not is_nonempty(pp):
                 ds_p, req_p = build_era5_request(
                     "pressure",
                     year,
@@ -119,26 +184,121 @@ def _build_tasks(
                     pressure_levels=cfg["pressure_levels"],
                     variables=cfg["pressure_vars"],
                 )
-                tasks.append((ds_p, req_p, pp, (year, "pressure", m)))
-    return tasks
+                item_p: TaskItem = (ds_p, req_p, pp, (year, "pressure", m))
+                dl, xfer = get_tracking_status(year, m, "pressure")
+                if (not ignore_tracking) and (not force) and (dl or xfer):
+                    tracked_missing.append((item_p, dl, xfer))
+                else:
+                    needed_tasks.append(item_p)
+
+    if tracked_missing:
+        n_xfer = sum(1 for _, _, xfer in tracked_missing if xfer)
+        n_dl_only = len(tracked_missing) - n_xfer
+        print(
+            f"\n[tracking] {len(tracked_missing)} file(s) not on disk in {datasets_dir} "
+            f"are already recorded in era5_tracking.json "
+            f"({n_xfer} transferred, {n_dl_only} downloaded-only):"
+        )
+        for (_, _, _, (yr, kind, m)), dl, xfer in tracked_missing[:10]:
+            state = "transferred" if xfer else "downloaded"
+            label = "era5_static_025" if kind == "static" else f"{yr}-{m} {kind}"
+            print(f"  - {label} [{state}]")
+        if len(tracked_missing) > 10:
+            print(f"  ... and {len(tracked_missing) - 10} more.")
+
+        if non_interactive or not sys.stdin.isatty():
+            print(
+                "[tracking] Non-interactive mode: skipping tracked/transferred files. "
+                "(Pass --ignore-tracking if those datasets were lost and need re-downloading.)"
+            )
+        else:
+            skip_tracked = prompt_confirm(
+                "Skip these tracked files (confirm they are safely transferred/backed up)? "
+                "Answer 'n' if datasets were lost and must be re-downloaded",
+                default=True,
+            )
+            if not skip_tracked:
+                print("[tracking] Re-queuing tracked missing files for download from CDS.")
+                needed_tasks.extend(item for item, _, _ in tracked_missing)
+
+    return needed_tasks
 
 
-def _run_one_task(
-    dataset: str,
-    request: dict,
-    dest: Path,
-    year: int,
-    kind: str,
-    month: str,
+def _submit_all_upfront(
+    tasks: list[TaskItem],
+    pending_path: Path = PENDING_JOBS_FILE,
+    pace_seconds: float = 0.15,
+) -> list[tuple[TaskItem, object | None]]:
+    """Phase 1: Submit all pending requests to CDS without blocking; re-attach existing request_ids."""
+    import cdsapi
+
+    submit_client = cdsapi.Client(wait_until_complete=False, quiet=True)
+    pending_jobs = _load_pending_jobs(pending_path)
+    submitted: list[tuple[TaskItem, object | None]] = []
+    batch_halted = False
+
+    print(f"\n=== Phase 1: Submitting {len(tasks)} CDS request(s) up front (non-blocking) ===")
+    for idx, task in enumerate(tasks):
+        ds, req, dest, (yr, kind, m) = task
+        if batch_halted:
+            submitted.append((task, None))
+            continue
+
+        dest_key = str(dest.resolve())
+        existing = pending_jobs.get(dest_key)
+        remote = None
+
+        if existing and existing.get("request_id") and hasattr(submit_client, "client") and hasattr(submit_client.client, "get_remote"):
+            req_id = existing["request_id"]
+            try:
+                cand = submit_client.client.get_remote(req_id)
+                st = cand.status
+                if st not in ("failed", "rejected", "deleted", "dismissed"):
+                    remote = cand
+                    print(f"[reattach {idx + 1}/{len(tasks)}] {dest.name} -> job {req_id} ({st})")
+            except Exception:
+                remote = None
+
+        if remote is None:
+            try:
+                if idx > 0 and pace_seconds > 0:
+                    time.sleep(pace_seconds)
+                remote = submit_client.retrieve(ds, req)
+                req_id = getattr(remote, "request_id", None)
+                if req_id:
+                    _record_pending_job(dest, ds, str(req_id), path=pending_path)
+                    print(f"[queued   {idx + 1}/{len(tasks)}] {dest.name} -> job {req_id}")
+                else:
+                    print(f"[queued   {idx + 1}/{len(tasks)}] {dest.name}")
+            except Exception as exc:
+                print(
+                    f"[WARN] Batch submission paused at {idx + 1}/{len(tasks)} ({exc}). "
+                    "Remaining requests will be submitted inside Phase 2 workers as slots free up."
+                )
+                batch_halted = True
+                remote = None
+
+        submitted.append((task, remote))
+
+    return submitted
+
+
+def _download_submitted_task(
+    task: TaskItem,
+    remote: object | None,
     force: bool = False,
+    pending_path: Path = PENDING_JOBS_FILE,
 ) -> Path:
     import cdsapi
 
+    ds, req, dest, (yr, kind, m) = task
     if force and dest.exists():
         dest.unlink()
-    if download_cds_grib(cdsapi.Client(), dataset, request, dest, action_label="submit"):
-        if kind in ("single", "pressure"):
-            mark_downloaded(year, month, kind)
+
+    client = None if remote is not None else cdsapi.Client()
+    if download_cds_grib(client, ds, req, dest, action_label="download", remote=remote):
+        mark_downloaded(yr, m, kind)
+        _clear_pending_job(dest, path=pending_path)
     return dest
 
 
@@ -156,24 +316,25 @@ def submit_downloads(
 ) -> bool:
     ds_dir = datasets_dir or (ROOT_DIR / "datasets")
     cfg = DATA_PROFILES[profile]
-    tasks = _build_tasks(
+    tasks = collect_tasks_with_tracking(
         ds_dir,
         years=years,
         months=months,
         profile=profile,
         ignore_tracking=ignore_tracking,
         force=force,
+        non_interactive=non_interactive,
     )
 
     if not tasks:
-        print(f"[skip] All requested global ERA5 files for years={years[0]}..{years[-1]} months={months} already exist in {ds_dir}.")
+        print(f"[skip] All requested global ERA5 files for years={years[0]}..{years[-1]} months={months} are complete or confirmed transferred.")
         return True
 
     warn_if_cds_lag_applies(years, months)
 
     year_label = f"{years[0]}" if len(years) == 1 else f"{years[0]}-{years[-1]} ({len(years)}y)"
     print(
-        f"\n=== Submitting {len(tasks)} Global CDS request(s) | profile={profile} | years={year_label} | "
+        f"\n=== Global CDS Plan: {len(tasks)} request(s) | profile={profile} | years={year_label} | "
         f"months={len(months)} | levels={len(cfg['pressure_levels'])} | single_hours={len(cfg['single_hours'])}/day | "
         f"workers={min(max_workers, len(tasks))} ==="
     )
@@ -197,13 +358,17 @@ def submit_downloads(
 
     _record_requested_years(years)
 
+    # Phase 1: Submit all relevant CDS requests up front so CDS processes them in parallel
+    submitted_pairs = _submit_all_upfront(tasks)
+
+    # Phase 2: Download workers poll & stream finished results concurrently
+    print(f"\n=== Phase 2: Running {min(max_workers, len(submitted_pairs))} download worker(s) ===")
     errors: list[tuple[Path, Exception]] = []
-    with ThreadPoolExecutor(max_workers=min(max_workers, len(tasks))) as pool:
-        futs = {}
-        for idx, (ds, req, dest, (yr, kind, m)) in enumerate(tasks):
-            if idx > 0:
-                time.sleep(0.25)
-            futs[pool.submit(_run_one_task, ds, req, dest, yr, kind, m, force)] = dest
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(submitted_pairs))) as pool:
+        futs = {
+            pool.submit(_download_submitted_task, task, remote, force): task[2]
+            for task, remote in submitted_pairs
+        }
         for fut in as_completed(futs):
             dest = futs[fut]
             try:
@@ -213,15 +378,17 @@ def submit_downloads(
                 errors.append((dest, exc))
 
     if errors:
-        print(f"\n[FAIL] {len(errors)} request(s) failed. Re-run the same command to resume remaining files.")
+        print(f"\n[FAIL] {len(errors)} request(s) failed. Re-run the same command to resume remaining/pending jobs.")
         return False
     print(f"\n[PASS] ALL GLOBAL ERA5 DOWNLOADS COMPLETE ({year_label}, {len(months)} months/year, profile={profile})!")
+    print("       Tip: After transferring datasets/ to HPC or backup drive, mark them with:")
+    print(f"       python common/track_era5.py --mark-all-transferred")
     return True
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Independent first-step global CDS ERA5 downloader across years/months/model profiles."
+        description="Independent first-step global CDS ERA5 downloader (two-phase submit + download, transfer-aware tracking)."
     )
     parser.add_argument("--years", type=str, default=None, help="all (2017-2026), range (2017-2020), or list (2017,2024)")
     parser.add_argument("--year", type=int, default=None, help="Single target year shortcut (e.g. 2017)")
@@ -234,9 +401,9 @@ def main() -> int:
     )
     parser.add_argument("--datasets-dir", type=Path, default=ROOT_DIR / "datasets", help="Destination datasets directory")
     parser.add_argument("--cds-key", type=str, default=None, help="36-char CDS API key (prompts in terminal if omitted)")
-    parser.add_argument("--ignore-tracking", action="store_true", help="Ignore era5_tracking.json and check only disk files")
+    parser.add_argument("--ignore-tracking", action="store_true", help="Ignore era5_tracking.json and re-download missing disk files")
     parser.add_argument("--force", action="store_true", help="Overwrite existing GRIB files")
-    parser.add_argument("--workers", type=int, default=6, help="Concurrent CDS requests (default: 6)")
+    parser.add_argument("--workers", type=int, default=6, help="Concurrent download workers (default: 6)")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--non-interactive", action="store_true", help="Never prompt; use defaults or fail on missing key")
     args = parser.parse_args()
@@ -249,7 +416,7 @@ def main() -> int:
     elif args.non_interactive:
         years = list(DEFAULT_YEARS)
     else:
-        print("\nCurrent global ERA5 status on disk:")
+        print("\nCurrent global ERA5 status (disk + era5_tracking.json):")
         print(_year_summary_lines(datasets_dir))
         raw_years = prompt_text(
             "\nYears to download ('all' for 2017-2026, range e.g. '2017-2020', or comma list)",
@@ -281,7 +448,6 @@ def main() -> int:
                 default_key="all",
             )
 
-    ignore_tracking = args.ignore_tracking or (profile in ("all", "graphcast", "fourcastnet"))
     if not args.non_interactive:
         print(
             f"\n[plan] global ERA5 | profile={profile} | years={years[0]}..{years[-1]} ({len(years)}y) | "
@@ -298,7 +464,7 @@ def main() -> int:
         max_workers=args.workers,
         dry_run=args.dry_run,
         datasets_dir=datasets_dir,
-        ignore_tracking=ignore_tracking,
+        ignore_tracking=args.ignore_tracking,
         force=args.force,
         cds_key=args.cds_key,
         non_interactive=args.non_interactive,

@@ -22,3 +22,4 @@ python_portable.tar.gz
 *.part
 *.tmp
 era5_requested_years.json
+era5_pending_jobs.json

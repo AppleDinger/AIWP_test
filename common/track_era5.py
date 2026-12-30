@@ -17,7 +17,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from common.download_common import ALL_MONTHS, is_nonempty, prompt_text
+from common.download_common import ALL_MONTHS, is_nonempty, parse_months_spec, parse_years_spec, prompt_text
 
 TRACKING_FILE = ROOT_DIR / "era5_tracking.json"
 YEARS = [str(y) for y in range(2017, 2027)]
@@ -49,39 +49,100 @@ def save_tracking(data: dict, path: Path = TRACKING_FILE) -> None:
 
 
 def mark_downloaded(year: int | str, month: str, kind: str, path: Path = TRACKING_FILE) -> None:
-    """Automatically mark `single_downloaded` or `pressure_downloaded` True."""
+    """Automatically mark `single_downloaded`, `pressure_downloaded`, or `_static` True."""
     with _TRACKING_LOCK:
         data = load_tracking(path)
-        y_str = str(year)
-        y_dict = data.setdefault(y_str, {})
-        m_dict = y_dict.setdefault(month, _empty_month())
-        m_dict[f"{kind}_downloaded"] = True
+        if kind == "static":
+            st = data.setdefault("_static", {"downloaded": False, "transferred": False})
+            st["downloaded"] = True
+        else:
+            y_str = str(year)
+            y_dict = data.setdefault(y_str, {})
+            m_dict = y_dict.setdefault(month, _empty_month())
+            m_dict[f"{kind}_downloaded"] = True
         save_tracking(data, path)
+
+
+def mark_transferred(
+    year: int | str,
+    month: str,
+    kind: str,
+    transferred: bool = True,
+    path: Path = TRACKING_FILE,
+) -> None:
+    """Mark `single_transferred`, `pressure_transferred`, or `_static.transferred`."""
+    with _TRACKING_LOCK:
+        data = load_tracking(path)
+        if kind == "static":
+            st = data.setdefault("_static", {"downloaded": False, "transferred": False})
+            st["transferred"] = transferred
+        else:
+            y_str = str(year)
+            y_dict = data.setdefault(y_str, {})
+            m_dict = y_dict.setdefault(month, _empty_month())
+            m_dict[f"{kind}_transferred"] = transferred
+        save_tracking(data, path)
+
+
+def mark_all_downloaded_as_transferred(path: Path = TRACKING_FILE) -> int:
+    """Mark every currently downloaded entry in `era5_tracking.json` as transferred=True."""
+    updated = 0
+    with _TRACKING_LOCK:
+        data = load_tracking(path)
+        st = data.get("_static")
+        if isinstance(st, dict) and st.get("downloaded") and not st.get("transferred"):
+            st["transferred"] = True
+            updated += 1
+        for y_str, y_dict in data.items():
+            if y_str.startswith("_") or not isinstance(y_dict, dict):
+                continue
+            for m_dict in y_dict.values():
+                if not isinstance(m_dict, dict):
+                    continue
+                for kind in ("single", "pressure"):
+                    if m_dict.get(f"{kind}_downloaded") and not m_dict.get(f"{kind}_transferred"):
+                        m_dict[f"{kind}_transferred"] = True
+                        updated += 1
+        save_tracking(data, path)
+    return updated
+
+
+def get_tracking_status(year: int | str, month: str, kind: str, path: Path = TRACKING_FILE) -> tuple[bool, bool]:
+    """Return `(downloaded, transferred)` booleans for `(year, month, kind)` or `static`."""
+    data = load_tracking(path)
+    if kind == "static":
+        st = data.get("_static", {})
+        return bool(st.get("downloaded")), bool(st.get("transferred"))
+    m_dict = data.get(str(year), {}).get(month, {})
+    return bool(m_dict.get(f"{kind}_downloaded")), bool(m_dict.get(f"{kind}_transferred"))
 
 
 def is_tracked_done(year: int | str, month: str, kind: str, path: Path = TRACKING_FILE) -> bool:
     """Return True if already marked downloaded or transferred in tracking JSON."""
-    data = load_tracking(path)
-    m_dict = data.get(str(year), {}).get(month, {})
-    return bool(m_dict.get(f"{kind}_downloaded") or m_dict.get(f"{kind}_transferred"))
+    dl, xfer = get_tracking_status(year, month, kind, path=path)
+    return dl or xfer
 
 
 def sync_from_datasets(datasets_dir: Path | None = None, path: Path = TRACKING_FILE) -> dict:
     """Scan `datasets/` and mark any existing non-empty GRIBs as downloaded."""
     ds_dir = datasets_dir or (ROOT_DIR / "datasets")
-    data = load_tracking(path)
-    for y_str in YEARS:
-        full_single = is_nonempty(ds_dir / "single_levels" / f"era5_single_{y_str}.grib")
-        for m in ALL_MONTHS:
-            s_ok = full_single or is_nonempty(ds_dir / "single_levels" / y_str / f"era5_single_{y_str}_{m}.grib")
-            p_ok = is_nonempty(ds_dir / "pressure_levels" / y_str / f"era5_pressure_{y_str}_{m}.grib")
-            if s_ok or p_ok or (y_str in data and m in data[y_str]):
-                m_dict = data.setdefault(y_str, {}).setdefault(m, _empty_month())
-                if s_ok:
-                    m_dict["single_downloaded"] = True
-                if p_ok:
-                    m_dict["pressure_downloaded"] = True
-    save_tracking(data, path)
+    with _TRACKING_LOCK:
+        data = load_tracking(path)
+        if is_nonempty(ds_dir / "era5_static_025.grib"):
+            st = data.setdefault("_static", {"downloaded": False, "transferred": False})
+            st["downloaded"] = True
+        for y_str in YEARS:
+            full_single = is_nonempty(ds_dir / "single_levels" / f"era5_single_{y_str}.grib")
+            for m in ALL_MONTHS:
+                s_ok = full_single or is_nonempty(ds_dir / "single_levels" / y_str / f"era5_single_{y_str}_{m}.grib")
+                p_ok = is_nonempty(ds_dir / "pressure_levels" / y_str / f"era5_pressure_{y_str}_{m}.grib")
+                if s_ok or p_ok or (y_str in data and m in data[y_str]):
+                    m_dict = data.setdefault(y_str, {}).setdefault(m, _empty_month())
+                    if s_ok:
+                        m_dict["single_downloaded"] = True
+                    if p_ok:
+                        m_dict["pressure_downloaded"] = True
+        save_tracking(data, path)
     return data
 
 
@@ -175,10 +236,13 @@ def _run_gui(path: Path = TRACKING_FILE) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Track downloaded & transferred ERA5 monthly files.")
     parser.add_argument("--year", type=str, default=None, help="Year (e.g. 2017)")
+    parser.add_argument("--years", type=str, default=None, help="Years spec for batch marking (e.g. all, 2017-2020)")
     parser.add_argument("--month", type=str, default=None, help="Month (01..12)")
-    parser.add_argument("--kind", choices=["single", "pressure"], default=None)
+    parser.add_argument("--months", type=str, default=None, help="Months spec for batch marking (e.g. all, 01-06)")
+    parser.add_argument("--kind", choices=["single", "pressure", "both", "static"], default=None)
     parser.add_argument("--downloaded", action="store_true", help="Mark downloaded=True")
     parser.add_argument("--transferred", action="store_true", help="Mark transferred=True")
+    parser.add_argument("--mark-all-transferred", action="store_true", help="Mark all downloaded entries as transferred=True")
     parser.add_argument("--sync", action="store_true", help="Sync downloaded flags from datasets/ and exit")
     parser.add_argument("--no-gui", action="store_true", help="Use terminal mode instead of GUI")
     args = parser.parse_args()
@@ -188,15 +252,24 @@ def main() -> int:
         _print_year_table(data, args.year or "2017")
         return 0
 
-    if args.year and args.month and args.kind and (args.downloaded or args.transferred):
+    if args.mark_all_transferred:
+        n = mark_all_downloaded_as_transferred()
+        print(f"[DONE] Marked {n} downloaded entry/entries as transferred=True in {TRACKING_FILE.name}.")
+        return 0
+
+    if (args.year or args.years) and (args.downloaded or args.transferred):
+        target_years = parse_years_spec(args.years) if args.years else [int(args.year)]
+        target_months = parse_months_spec(args.months) if args.months else ([args.month.zfill(2)] if args.month else ALL_MONTHS)
+        kinds = ["single", "pressure"] if args.kind in (None, "both") else [args.kind]
+        for y in target_years:
+            for m in target_months:
+                for k in kinds:
+                    if args.downloaded:
+                        mark_downloaded(y, m, k)
+                    if args.transferred:
+                        mark_transferred(y, m, k)
         data = load_tracking()
-        md = data.setdefault(args.year, {}).setdefault(args.month.zfill(2), _empty_month())
-        if args.downloaded:
-            md[f"{args.kind}_downloaded"] = True
-        if args.transferred:
-            md[f"{args.kind}_transferred"] = True
-        save_tracking(data)
-        _print_year_table(data, args.year)
+        _print_year_table(data, str(target_years[0]))
         return 0
 
     data = sync_from_datasets()

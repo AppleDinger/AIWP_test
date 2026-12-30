@@ -50,7 +50,12 @@ python common/submit_cds_year.py --years all --months all --profile all --worker
 # Detach anytime with: Ctrl+B then D   |   Re-attach later with: tmux attach -t era5_dl
 ```
 
-**What `common/submit_cds_year.py` prompts / defaults to:**
+**What `common/submit_cds_year.py` does automatically:**
+- **Two-Phase Batch Queueing:** **Phase 1** submits **all** pending CDS requests up front (`wait_until_complete=False`) and saves job `request_id`s in `era5_pending_jobs.json`, so CDS processes all months server-side in parallel rather than waiting one-by-one. **Phase 2** runs concurrent download workers (default `--workers 6`) to stream completed files as they finish—and re-attaches to saved `request_id`s on resume without creating duplicate CDS jobs.
+- **Transfer-Aware Tracking Confirmation:** Checks `era5_tracking.json` for files marked `downloaded` or `transferred` that are missing from `datasets/`. In interactive mode, **prompts you to confirm** whether to skip them (already safely moved to external drive/HPC) or answer `n` to re-download if datasets were lost. After moving `datasets/`, mark them transferred with:
+  ```bash
+  python common/track_era5.py --mark-all-transferred
+  ```
 - **Years:** `all` (`2017-2026`), or e.g. `2024` / `2020-2024`.
 - **Months:** `all` (`01-12`), or e.g. `01-03`.
 - **Profile:** `all` (global `0.25°` superset covering GraphCast 37L, FourCastNet `u100`/`v100`/`tcwv`/`r`, Pangu, 24h `tp`, and static `era5_static_025.grib`).

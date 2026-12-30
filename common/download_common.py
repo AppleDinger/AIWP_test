@@ -490,6 +490,7 @@ def download_cds_grib(
     dest: Path,
     dry_run: bool = False,
     action_label: str = "fetch",
+    remote=None,
 ) -> bool:
     """Download a CDS GRIB atomically to `dest` via `.grib.part`. Returns True if downloaded."""
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -499,12 +500,15 @@ def download_cds_grib(
     if dry_run:
         print(f"[dry-run] {dataset} -> {dest}")
         return False
-    if client is None:
-        raise ValueError("cdsapi.Client is required when dry_run=False.")
+    if remote is None and client is None:
+        raise ValueError("cdsapi.Client or pre-submitted Remote is required when dry_run=False.")
 
     part = dest.with_suffix(dest.suffix + ".part")
     print(f"[{action_label}] {dest.name}")
-    client.retrieve(dataset, request).download(str(part))
+    if remote is not None:
+        remote.download(str(part))
+    else:
+        client.retrieve(dataset, request).download(str(part))
     part.replace(dest)
     print(f"[saved] {dest}")
     return True

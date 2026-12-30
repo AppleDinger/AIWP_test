@@ -115,3 +115,97 @@ def test_hpc_offline_verify_bundle_detects_ready_bundle(tmp_path):
 
     assert verify_bundle(root_dir=tmp_path, cache_root=tmp_path / "outputs", wheel_dir=wdir, datasets_dir=tmp_path / "datasets")
 
+
+def test_tracking_confirmation_skips_or_redownloads(tmp_path, monkeypatch):
+    import common.submit_cds_year as scy
+    import common.track_era5 as trk
+
+    tfile = tmp_path / "era5_tracking.json"
+    monkeypatch.setattr(trk, "TRACKING_FILE", tfile)
+    monkeypatch.setattr(
+        scy,
+        "get_tracking_status",
+        lambda y, m, k: trk.get_tracking_status(y, m, k, path=tfile),
+    )
+    monkeypatch.setattr(scy, "sync_from_datasets", lambda d: {})
+
+    # Mark 2017-01 single as transferred (and NOT on disk in tmp_path/datasets)
+    trk.mark_downloaded(2017, "01", "single", path=tfile)
+    trk.mark_transferred(2017, "01", "single", path=tfile)
+    ds_dir = tmp_path / "datasets"
+
+    # Interactive TTY simulation: user confirms skip ('True') -> only pressure task remains
+    monkeypatch.setattr(scy.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(scy, "prompt_confirm", lambda *a, **kw: True)
+    tasks_skip = scy.collect_tasks_with_tracking(
+        ds_dir, years=[2017], months=["01"], profile="pangu", non_interactive=False
+    )
+    assert [t[3] for t in tasks_skip] == [(2017, "pressure", "01")]
+
+    # User answers 'n' (lost datasets -> re-download) -> both single & pressure are queued
+    monkeypatch.setattr(scy, "prompt_confirm", lambda *a, **kw: False)
+    tasks_redl = scy.collect_tasks_with_tracking(
+        ds_dir, years=[2017], months=["01"], profile="pangu", non_interactive=False
+    )
+    assert {t[3] for t in tasks_redl} == {(2017, "single", "01"), (2017, "pressure", "01")}
+
+
+def test_two_phase_submit_all_then_download(tmp_path, monkeypatch):
+    import types
+    import common.submit_cds_year as scy
+    import common.track_era5 as trk
+
+    events: list[tuple[str, str]] = []
+    pending_file = tmp_path / "era5_pending_jobs.json"
+    tfile = tmp_path / "era5_tracking.json"
+
+    class FakeRemote:
+        def __init__(self, req_id: str, dest_name: str):
+            self.request_id = req_id
+            self.status = "accepted"
+            self._dest_name = dest_name
+
+        def download(self, target: str) -> str:
+            events.append(("download", self._dest_name))
+            Path(target).write_bytes(b"GRIB")
+            return target
+
+    class FakeInnerClient:
+        def get_remote(self, req_id: str):
+            raise KeyError(req_id)
+
+    class FakeCDSClient:
+        def __init__(self, wait_until_complete=True, quiet=False):
+            self.wait_until_complete = wait_until_complete
+            self.client = FakeInnerClient()
+            self._counter = 0
+
+        def retrieve(self, dataset: str, request: dict):
+            self._counter += 1
+            dest_tag = f"{request['year'][0]}_{request['month'][0]}_{dataset.split('-')[-2]}"
+            events.append(("submit", dest_tag))
+            return FakeRemote(f"job-{self._counter}", dest_tag)
+
+    monkeypatch.setitem(sys.modules, "cdsapi", types.SimpleNamespace(Client=FakeCDSClient))
+    monkeypatch.setattr(scy, "PENDING_JOBS_FILE", pending_file)
+    monkeypatch.setattr(scy, "mark_downloaded", lambda y, m, k: trk.mark_downloaded(y, m, k, path=tfile))
+
+    tasks = [
+        ("reanalysis-era5-single-levels", {"year": ["2017"], "month": ["01"]}, tmp_path / "s1.grib", (2017, "single", "01")),
+        ("reanalysis-era5-pressure-levels", {"year": ["2017"], "month": ["01"]}, tmp_path / "p1.grib", (2017, "pressure", "01")),
+    ]
+
+    submitted = scy._submit_all_upfront(tasks, pending_path=pending_file, pace_seconds=0.0)
+    # Phase 1 submitted ALL jobs before ANY download ran
+    assert events == [("submit", "2017_01_single"), ("submit", "2017_01_pressure")]
+    saved_pending = scy._load_pending_jobs(pending_file)
+    assert len(saved_pending) == 2
+
+    # Phase 2 downloads and clears pending jobs
+    for task, remote in submitted:
+        scy._download_submitted_task(task, remote, pending_path=pending_file)
+    assert len(events) == 4
+    assert events[2][0] == "download" and events[3][0] == "download"
+    assert scy._load_pending_jobs(pending_file) == {}
+    assert (tmp_path / "s1.grib").exists() and (tmp_path / "p1.grib").exists()
+
