@@ -266,3 +266,48 @@ def test_two_phase_submit_all_then_download(tmp_path, monkeypatch):
     assert events[2][0] == "download" and events[3][0] == "download"
     assert scy._load_pending_jobs(pending_file) == {}
     assert (tmp_path / "s1.grib").exists() and (tmp_path / "p1.grib").exists()
+
+
+def test_download_cds_grib_wait_and_byte_progress(tmp_path, capsys, monkeypatch):
+    import time as time_mod
+    from common.download_common import download_cds_grib
+
+    real_sleep = time_mod.sleep
+    monkeypatch.setattr(time_mod, "sleep", lambda *_: None)
+
+    class _FakeResults:
+        content_length = 2 * 1024 * 1024
+
+        def download(self, target: str) -> str:
+            Path(target).write_bytes(b"X" * (1024 * 1024))
+            real_sleep(0.06)
+            Path(target).write_bytes(b"X" * self.content_length)
+            return target
+
+    class _FakeProgressRemote:
+        def __init__(self):
+            self._polls = 0
+            self.last_status = "accepted"
+
+        @property
+        def results_ready(self) -> bool:
+            self._polls += 1
+            if self._polls == 1:
+                self.last_status = "accepted"
+                return False
+            self.last_status = "successful"
+            return True
+
+        def get_results(self):
+            return _FakeResults()
+
+    dest = tmp_path / "era5_single_2017_12.grib"
+    ok = download_cds_grib(None, "reanalysis-era5-single-levels", {}, dest, remote=_FakeProgressRemote(), progress_interval=0.02)
+    assert ok
+    assert dest.stat().st_size == 2 * 1024 * 1024
+    out = capsys.readouterr().out
+    assert "[stage:accepted] era5_single_2017_12.grib | CDS status=accepted" in out
+    assert "[stage:accepted] era5_single_2017_12.grib | 2.0 MB ready on CDS" in out
+    assert "[downloading] era5_single_2017_12.grib |" in out
+    assert "MB/s | ETA " in out
+    assert "[stage:downloaded] era5_single_2017_12.grib | 100.0%" in out

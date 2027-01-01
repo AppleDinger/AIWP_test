@@ -13,6 +13,8 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -450,6 +452,29 @@ def build_static_era5_request(grid: list[str] | None = None) -> tuple[str, dict]
     )
 
 
+def format_bytes(num_bytes: int) -> str:
+    if num_bytes >= 1024 ** 3:
+        return f"{num_bytes / (1024 ** 3):.2f} GB"
+    return f"{num_bytes / (1024 ** 2):.1f} MB"
+
+
+def format_eta(seconds: float | None) -> str:
+    """Format an ETA duration in seconds into compact `Hh MMm SSs` / `Mm SSs` / `Ss`."""
+    if seconds is None or seconds < 0:
+        return "--"
+    if seconds == float("inf"):
+        return "--"
+    secs = int(round(seconds))
+    if secs >= 3600:
+        h, rem = divmod(secs, 3600)
+        m, s = divmod(rem, 60)
+        return f"{h}h {m:02d}m {s:02d}s"
+    if secs >= 60:
+        m, s = divmod(secs, 60)
+        return f"{m}m {s:02d}s"
+    return f"{secs}s"
+
+
 def download_cds_grib(
     client,
     dataset: str,
@@ -458,26 +483,107 @@ def download_cds_grib(
     dry_run: bool = False,
     action_label: str = "fetch",
     remote=None,
+    progress_interval: float = 5.0,
 ) -> bool:
-    """Download a CDS GRIB atomically to `dest` via `.grib.part`. Returns True if downloaded."""
+    """Download a CDS GRIB atomically to `dest` via `.grib.part` with stage, %, speed, and ETA logs."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     if is_nonempty(dest):
-        print(f"[skip] {dest}")
+        print(f"[stage:downloaded] {dest.name} | already on disk ({dest})", flush=True)
         return False
     if dry_run:
-        print(f"[dry-run] {dataset} -> {dest}")
+        print(f"[dry-run] {dataset} -> {dest}", flush=True)
         return False
     if remote is None and client is None:
         raise ValueError("cdsapi.Client or pre-submitted Remote is required when dry_run=False.")
 
     part = dest.with_suffix(dest.suffix + ".part")
-    print(f"[{action_label}] {dest.name}")
-    if remote is not None:
-        remote.download(str(part))
+    t_start = time.monotonic()
+    print(f"[stage:{action_label}] {dest.name} | preparing request...", flush=True)
+    active_remote = remote if remote is not None else client.retrieve(dataset, request)
+
+    total_bytes: int | None = None
+    if hasattr(type(active_remote), "results_ready") and hasattr(active_remote, "get_results"):
+        wait_sleep = 2.0
+        last_status: str | None = None
+        last_log = 0.0
+        while not active_remote.results_ready:
+            status = getattr(active_remote, "last_status", None) or "accepted"
+            now = time.monotonic()
+            if status != last_status or (now - last_log) >= 20.0:
+                stage_tag = "running" if status == "running" else "accepted"
+                print(
+                    f"[stage:{stage_tag}] {dest.name} | CDS status={status} ({now - t_start:.0f}s elapsed)",
+                    flush=True,
+                )
+                last_status = status
+                last_log = now
+            time.sleep(wait_sleep)
+            wait_sleep = min(15.0, wait_sleep * 1.3)
+
+        results = active_remote.get_results()
+        try:
+            total_bytes = int(results.content_length)
+        except Exception:
+            total_bytes = None
+        size_note = f"{format_bytes(total_bytes)} " if total_bytes else ""
+        print(f"[stage:accepted] {dest.name} | {size_note}ready on CDS, starting download...", flush=True)
+        download_fn = lambda target: results.download(target)
     else:
-        client.retrieve(dataset, request).download(str(part))
+        download_fn = lambda target: active_remote.download(target)
+
+    stop_evt = threading.Event()
+    dl_start = time.monotonic()
+
+    def _progress_monitor() -> None:
+        last_bytes = 0
+        last_t = dl_start
+        ema_bps: float | None = None
+        while not stop_evt.wait(progress_interval):
+            if not part.exists():
+                continue
+            try:
+                cur_bytes = part.stat().st_size
+            except OSError:
+                continue
+            now = time.monotonic()
+            dt_s = max(1e-6, now - last_t)
+            inst_bps = max(0.0, (cur_bytes - last_bytes) / dt_s)
+            ema_bps = inst_bps if ema_bps is None else (0.35 * inst_bps + 0.65 * ema_bps)
+            eff_bps = ema_bps if ema_bps > 0 else (cur_bytes / max(1e-6, now - dl_start))
+            speed_mbs = eff_bps / (1024 * 1024)
+            last_bytes = cur_bytes
+            last_t = now
+            if total_bytes and total_bytes > 0:
+                pct = min(100.0, (cur_bytes * 100.0) / total_bytes)
+                eta_s = (total_bytes - cur_bytes) / eff_bps if (eff_bps > 0 and cur_bytes < total_bytes) else None
+                print(
+                    f"[downloading] {dest.name} | {pct:5.1f}% ({format_bytes(cur_bytes)} / {format_bytes(total_bytes)}) "
+                    f"| {speed_mbs:.2f} MB/s | ETA {format_eta(eta_s)}",
+                    flush=True,
+                )
+            else:
+                print(
+                    f"[downloading] {dest.name} | {format_bytes(cur_bytes)} | {speed_mbs:.2f} MB/s | ETA --",
+                    flush=True,
+                )
+
+    monitor = threading.Thread(target=_progress_monitor, daemon=True)
+    monitor.start()
+    try:
+        download_fn(str(part))
+    finally:
+        stop_evt.set()
+        monitor.join(timeout=1.0)
+
     part.replace(dest)
-    print(f"[saved] {dest}")
+    final_size = dest.stat().st_size
+    dl_elapsed = max(1e-6, time.monotonic() - dl_start)
+    avg_mbs = final_size / (dl_elapsed * 1024 * 1024)
+    print(
+        f"[stage:downloaded] {dest.name} | 100.0% ({format_bytes(final_size)}) in {format_eta(dl_elapsed)} "
+        f"| avg {avg_mbs:.2f} MB/s -> {dest}",
+        flush=True,
+    )
     return True
 
 

@@ -49,8 +49,12 @@ Run inside Colab cells (prefix shell commands with `!`):
 ```powershell
 python common/transfer_to_drive.py
 # Or pass --delete-after-upload to remove local copies after verified Drive upload
+
+# Sync era5_tracking.json with datasets/ on disk (or pass --exact / --datasets-dir <path>):
+python common/track_era5.py --sync
+python common/track_era5.py --sync --exact --datasets-dir D:\era5_datasets
 ```
-Prompts per run for years, months, profile, CDS API key, and Google Drive auth (no credentials are cached to disk so multiple accounts can be used freely).
+Prompts per run for years, months, profile, CDS API key, and a Google Drive OAuth Access Token (`ya29...` from `https://developers.google.com/oauthplayground/` — no credentials are cached to disk so multiple accounts can be used freely).
 
 ---
 

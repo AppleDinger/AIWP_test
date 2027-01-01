@@ -123,14 +123,27 @@ def is_tracked_done(year: int | str, month: str, kind: str, path: Path = TRACKIN
     return dl or xfer
 
 
-def sync_from_datasets(datasets_dir: Path | None = None, path: Path = TRACKING_FILE) -> dict:
-    """Scan `datasets/` and mark any existing non-empty GRIBs as downloaded."""
+def sync_from_datasets(
+    datasets_dir: Path | None = None,
+    path: Path = TRACKING_FILE,
+    prune_missing: bool = False,
+    clear_missing_transferred: bool = False,
+) -> dict:
+    """Scan `datasets_dir` and update `downloaded` flags (and optionally prune missing entries)."""
     ds_dir = datasets_dir or (ROOT_DIR / "datasets")
     with _TRACKING_LOCK:
         data = load_tracking(path)
-        if is_nonempty(ds_dir / "era5_static_025.grib"):
+        static_ok = is_nonempty(ds_dir / "era5_static_025.grib")
+        if static_ok:
             st = data.setdefault("_static", {"downloaded": False, "transferred": False})
             st["downloaded"] = True
+        elif prune_missing and "_static" in data:
+            data["_static"]["downloaded"] = False
+            if clear_missing_transferred:
+                data["_static"]["transferred"] = False
+            if not data["_static"]["downloaded"] and not data["_static"]["transferred"]:
+                del data["_static"]
+
         for y_str in YEARS:
             full_single = is_nonempty(ds_dir / "single_levels" / f"era5_single_{y_str}.grib")
             for m in ALL_MONTHS:
@@ -140,10 +153,37 @@ def sync_from_datasets(datasets_dir: Path | None = None, path: Path = TRACKING_F
                     m_dict = data.setdefault(y_str, {}).setdefault(m, _empty_month())
                     if s_ok:
                         m_dict["single_downloaded"] = True
+                    elif prune_missing:
+                        m_dict["single_downloaded"] = False
+                        if clear_missing_transferred:
+                            m_dict["single_transferred"] = False
+
                     if p_ok:
                         m_dict["pressure_downloaded"] = True
+                    elif prune_missing:
+                        m_dict["pressure_downloaded"] = False
+                        if clear_missing_transferred:
+                            m_dict["pressure_transferred"] = False
+
+                    if prune_missing and not any(m_dict.values()):
+                        del data[y_str][m]
+            if prune_missing and y_str in data and not data[y_str]:
+                del data[y_str]
         save_tracking(data, path)
     return data
+
+
+def reset_tracking(
+    datasets_dir: Path | None = None,
+    sync: bool = True,
+    path: Path = TRACKING_FILE,
+) -> dict:
+    """Clear `era5_tracking.json` and optionally re-sync downloaded flags strictly from `datasets_dir`."""
+    with _TRACKING_LOCK:
+        save_tracking({}, path)
+    if sync:
+        return sync_from_datasets(datasets_dir=datasets_dir, path=path)
+    return {}
 
 
 def _print_year_table(data: dict, year: str) -> None:
@@ -156,6 +196,18 @@ def _print_year_table(data: dict, year: str) -> None:
         print(
             f"  {m}  |    {'Y' if md.get('single_downloaded') else '.'}      |      {'Y' if md.get('single_transferred') else '.'}      |    {'Y' if md.get('pressure_downloaded') else '.'}     |     {'Y' if md.get('pressure_transferred') else '.'}"
         )
+
+
+def _print_summary_tables(data: dict, year: str | None = None) -> None:
+    if year:
+        _print_year_table(data, year)
+        return
+    active_years = sorted(y for y in data if not y.startswith("_") and isinstance(data[y], dict))
+    if not active_years:
+        print(f"\n=== ERA5 Tracking ({TRACKING_FILE.name}): empty (no files tracked or on disk) ===")
+        return
+    for y in active_years:
+        _print_year_table(data, y)
 
 
 def _run_gui(path: Path = TRACKING_FILE) -> None:
@@ -243,13 +295,27 @@ def main() -> int:
     parser.add_argument("--downloaded", action="store_true", help="Mark downloaded=True")
     parser.add_argument("--transferred", action="store_true", help="Mark transferred=True")
     parser.add_argument("--mark-all-transferred", action="store_true", help="Mark all downloaded entries as transferred=True")
-    parser.add_argument("--sync", action="store_true", help="Sync downloaded flags from datasets/ and exit")
+    parser.add_argument("--datasets-dir", type=Path, default=None, help="Datasets folder to scan with --sync (default: datasets/)")
+    parser.add_argument("--reset", action="store_true", help="Reset tracking file (pair with --sync to rebuild strictly from disk)")
+    parser.add_argument("--exact", action="store_true", help="With --sync, also clear transferred flags for files missing from disk")
+    parser.add_argument("--sync", action="store_true", help="Sync tracking flags with datasets/ on disk and exit")
     parser.add_argument("--no-gui", action="store_true", help="Use terminal mode instead of GUI")
     args = parser.parse_args()
 
+    if args.reset:
+        data = reset_tracking(datasets_dir=args.datasets_dir, sync=args.sync)
+        print(f"[DONE] Reset {TRACKING_FILE.name}" + (" and synced from datasets." if args.sync else " to empty {}."))
+        _print_summary_tables(data, args.year)
+        return 0
+
     if args.sync:
-        data = sync_from_datasets()
-        _print_year_table(data, args.year or "2017")
+        data = sync_from_datasets(
+            datasets_dir=args.datasets_dir,
+            prune_missing=True,
+            clear_missing_transferred=args.exact,
+        )
+        print(f"[DONE] Synced {TRACKING_FILE.name} with {args.datasets_dir or (ROOT_DIR / 'datasets')}.")
+        _print_summary_tables(data, args.year)
         return 0
 
     if args.mark_all_transferred:

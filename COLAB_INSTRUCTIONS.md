@@ -115,9 +115,18 @@ os.environ["CDSAPI_KEY"] = key
   # Optional: remove local copy after verified upload to save local SSD space
   # python common/transfer_to_drive.py --delete-after-upload
   ```
-  - Prompts per run for **years**, **months**, **profile**, **CDS API key**, and **Google Drive auth** (`client_secrets.json`, Client ID + Secret, Bearer access token, Service Account JSON, or a local mounted Drive folder).
-  - Neither CDS API keys nor Google Drive OAuth tokens are cached to disk, so you can freely switch across multiple CDS and Google Drive accounts on every run.
+  - Prompts per run for **years**, **months**, **profile**, **CDS API key**, and **Google Drive OAuth Access Token (`ya29...`)** from `https://developers.google.com/oauthplayground/` (`Drive API v3` → `https://www.googleapis.com/auth/drive`).
+  - Neither CDS API keys nor Google Drive tokens are cached to disk, so you can freely switch across multiple CDS and Google Drive accounts on every run (and if a token expires mid-upload after 60 min, the script prompts for a fresh token and resumes at the exact byte offset).
   - Automatically skips files already on Google Drive with matching byte size, resumes interrupted chunked uploads, and marks completed files `transferred=True` in `era5_tracking.json`.
+  - To sync `era5_tracking.json` with your `datasets/` folder (or a custom folder on another drive) anytime:
+    ```powershell
+    # Standard sync: marks files on disk downloaded=True and clears stale untransferred entries (keeps transferred=True):
+    python common/track_era5.py --sync
+    # Exact sync: strictly rebuilds both downloaded and transferred flags from disk only:
+    python common/track_era5.py --sync --exact
+    # Custom folder/drive:
+    python common/track_era5.py --sync --exact --datasets-dir D:\era5_datasets
+    ```
 - To shrink hourly GRIBs ~6x on disk (while keeping hourly precipitation `tp`):
   ```bash
   !python common/hourly_to_six_hourly.py --dir /content/AIWP_data/datasets --in-place --keep-tp-hourly

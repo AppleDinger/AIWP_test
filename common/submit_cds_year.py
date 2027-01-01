@@ -228,14 +228,15 @@ def collect_tasks_with_tracking(
 
 def _submit_all_upfront(
     tasks: list[TaskItem],
-    pending_path: Path = PENDING_JOBS_FILE,
+    pending_path: Path | None = None,
     pace_seconds: float = 0.15,
 ) -> list[tuple[TaskItem, object | None]]:
     """Phase 1: Submit all pending requests to CDS without blocking; re-attach existing request_ids."""
     import cdsapi
 
+    p_file = pending_path or PENDING_JOBS_FILE
     submit_client = cdsapi.Client(wait_until_complete=False, quiet=True)
-    pending_jobs = _load_pending_jobs(pending_path)
+    pending_jobs = _load_pending_jobs(p_file)
     submitted: list[tuple[TaskItem, object | None]] = []
     batch_halted = False
 
@@ -257,7 +258,7 @@ def _submit_all_upfront(
                 st = cand.status
                 if st not in ("failed", "rejected", "deleted", "dismissed"):
                     remote = cand
-                    print(f"[reattach {idx + 1}/{len(tasks)}] {dest.name} -> job {req_id} ({st})")
+                    print(f"[stage:submitted] {dest.name} ({idx + 1}/{len(tasks)}) -> reattached job {req_id} (status={st})", flush=True)
             except Exception:
                 remote = None
 
@@ -268,10 +269,10 @@ def _submit_all_upfront(
                 remote = submit_client.retrieve(ds, req)
                 req_id = getattr(remote, "request_id", None)
                 if req_id:
-                    _record_pending_job(dest, ds, str(req_id), path=pending_path)
-                    print(f"[queued   {idx + 1}/{len(tasks)}] {dest.name} -> job {req_id}")
+                    _record_pending_job(dest, ds, str(req_id), path=p_file)
+                    print(f"[stage:submitted] {dest.name} ({idx + 1}/{len(tasks)}) -> job {req_id}", flush=True)
                 else:
-                    print(f"[queued   {idx + 1}/{len(tasks)}] {dest.name}")
+                    print(f"[stage:submitted] {dest.name} ({idx + 1}/{len(tasks)})", flush=True)
             except Exception as exc:
                 print(
                     f"[WARN] Batch submission paused at {idx + 1}/{len(tasks)} ({exc}). "
@@ -289,11 +290,12 @@ def _download_submitted_task(
     task: TaskItem,
     remote: object | None,
     force: bool = False,
-    pending_path: Path = PENDING_JOBS_FILE,
+    pending_path: Path | None = None,
     on_file_downloaded: Callable[[Path, tuple[int, str, str]], None] | None = None,
 ) -> Path:
     import cdsapi
 
+    p_file = pending_path or PENDING_JOBS_FILE
     ds, req, dest, (yr, kind, m) = task
     if force and dest.exists():
         dest.unlink()
@@ -301,7 +303,7 @@ def _download_submitted_task(
     client = None if remote is not None else cdsapi.Client()
     if download_cds_grib(client, ds, req, dest, action_label="download", remote=remote):
         mark_downloaded(yr, m, kind)
-        _clear_pending_job(dest, path=pending_path)
+        _clear_pending_job(dest, path=p_file)
         if on_file_downloaded is not None:
             on_file_downloaded(dest, (yr, kind, m))
     return dest

@@ -1,4 +1,4 @@
-"""Offline unit tests for common/transfer_to_drive.py (Drive resumable upload, mounted copy, and streaming hook)."""
+"""Offline unit tests for common/transfer_to_drive.py (Drive resumable upload, 401 refresh, and streaming hook)."""
 
 from __future__ import annotations
 
@@ -32,21 +32,32 @@ class _FakeResponse:
 
 
 class _FakeDriveSession:
-    """Simulates Google Drive REST API v3 folders + resumable upload with 308 and transient 503."""
+    """Simulates Google Drive REST API v3 about/folders/resumable upload with 308, 401, and 503."""
 
-    def __init__(self, inject_503_once: bool = False):
+    def __init__(self, inject_503_once: bool = False, valid_token: str = "tok-1", expire_after_put: bool = False):
         self.folders: dict[tuple[str, str], str] = {}
         self.files: dict[tuple[str, str], dict] = {}
         self.sessions: dict[str, dict] = {}
         self._counter = 0
         self.inject_503_once = inject_503_once
+        self.valid_token = valid_token
+        self.expire_after_put = expire_after_put
         self.put_calls = 0
 
+    def _is_authed(self, headers: dict | None) -> bool:
+        auth = (headers or {}).get("Authorization", "")
+        return auth == f"Bearer {self.valid_token}"
+
     def request(self, method: str, url: str, headers=None, params=None, json=None, timeout=None):
+        if not self._is_authed(headers):
+            return _FakeResponse(401)
         params = params or {}
+
+        if method == "GET" and url == ttd.DRIVE_ABOUT_URL:
+            return _FakeResponse(200, {"user": {"emailAddress": "tester@example.com", "displayName": "Tester"}})
+
         if method == "GET" and url == ttd.DRIVE_FILES_URL:
             q = params.get("q", "")
-            # Parse simple "name = '...' and '...' in parents ..."
             name = q.split("name = '", 1)[1].split("'", 1)[0]
             parent = q.split("and '", 1)[1].split("' in parents", 1)[0]
             if "application/vnd.google-apps.folder" in q:
@@ -79,6 +90,8 @@ class _FakeDriveSession:
 
     def put(self, url: str, headers=None, data=b"", timeout=None):
         self.put_calls += 1
+        if not self._is_authed(headers):
+            return _FakeResponse(401)
         sess = self.sessions[url]
         crange = (headers or {}).get("Content-Range", "")
         if crange.startswith("bytes */"):
@@ -98,6 +111,10 @@ class _FakeDriveSession:
         assert len(data) == (end_b - start_b + 1)
         sess["buf"].extend(data)
 
+        if self.expire_after_put:
+            self.expire_after_put = False
+            self.valid_token = "tok-2"
+
         if len(sess["buf"]) < total_b:
             return _FakeResponse(308, headers={"Range": f"bytes=0-{end_b}"})
 
@@ -111,17 +128,18 @@ class _FakeDriveSession:
         return _FakeResponse(200, json_data=meta)
 
 
-def test_google_drive_resumable_upload_retry_and_skip(tmp_path, monkeypatch):
+def test_google_drive_resumable_upload_retry_and_skip(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(ttd.time, "sleep", lambda *_: None)
-    creds = types.SimpleNamespace(expired=False, refresh_token=None, token="tok-1")
-    fake_sess = _FakeDriveSession(inject_503_once=True)
+    fake_sess = _FakeDriveSession(inject_503_once=True, valid_token="tok-1")
     chunk_size = 256 * 1024
     uploader = ttd.GoogleDriveUploader(
-        credentials=creds,
+        token="tok-1",
         drive_folder="AIWP_data/datasets",
         chunk_bytes=chunk_size,
         session=fake_sess,
     )
+    user = uploader.verify_auth()
+    assert user["emailAddress"] == "tester@example.com"
 
     src = tmp_path / "era5_pressure_2017_01.grib"
     payload = b"G" * (chunk_size + 12345)
@@ -132,17 +150,48 @@ def test_google_drive_resumable_upload_retry_and_skip(tmp_path, monkeypatch):
     assert uploaded_now
     assert meta["id"] == "file-123"
     assert int(meta["size"]) == len(payload)
-    # 1st PUT failed 503, 2nd queried offset, 3rd uploaded chunk 0, 4th uploaded tail chunk
     assert fake_sess.put_calls == 4
 
-    # Re-uploading identical size skips transfer
+    out = capsys.readouterr().out
+    assert "[stage:transferring] era5_pressure_2017_01.grib" in out
+    assert "[transferring] era5_pressure_2017_01.grib" in out
+    assert "MB/s | ETA " in out
+    assert "[stage:transferred] era5_pressure_2017_01.grib | 100.0%" in out
+
     uploaded_again, _ = uploader.upload_file(src, rel)
     assert not uploaded_again
+    assert "[stage:transferred] era5_pressure_2017_01.grib | already on Google Drive" in capsys.readouterr().out
 
 
-def test_mounted_drive_uploader_and_streaming_pipeline(tmp_path, monkeypatch):
+def test_google_drive_401_token_refresh_resumes_upload(tmp_path):
+    fake_sess = _FakeDriveSession(valid_token="tok-1", expire_after_put=True)
+    chunk_size = 256 * 1024
+    prompts = {"count": 0}
+
+    def refresh_fn() -> str:
+        prompts["count"] += 1
+        return "tok-2"
+
+    uploader = ttd.GoogleDriveUploader(
+        token="tok-1",
+        drive_folder="AIWP_data/datasets",
+        chunk_bytes=chunk_size,
+        token_refresh_fn=refresh_fn,
+        session=fake_sess,
+    )
+
+    src = tmp_path / "era5_single_2017_12.grib"
+    payload = b"S" * (chunk_size + 5000)
+    src.write_bytes(payload)
+
+    uploaded_now, meta = uploader.upload_file(src, Path("single_levels/2017/era5_single_2017_12.grib"))
+    assert uploaded_now
+    assert int(meta["size"]) == len(payload)
+    assert prompts["count"] == 1
+
+
+def test_streaming_pipeline_with_existing_and_new_downloads(tmp_path, monkeypatch):
     datasets_dir = tmp_path / "datasets"
-    drive_dir = tmp_path / "my_drive" / "datasets"
     tfile = tmp_path / "era5_tracking.json"
     pending_file = tmp_path / "era5_pending_jobs.json"
     req_log = tmp_path / "era5_requested_years.json"
@@ -159,7 +208,6 @@ def test_mounted_drive_uploader_and_streaming_pipeline(tmp_path, monkeypatch):
     monkeypatch.setattr(scy, "ensure_cds_credentials", lambda **kw: None)
     monkeypatch.setattr(scy.socket, "getaddrinfo", lambda *a, **kw: [])
 
-    # Pre-existing downloaded (but untransferred) single-level GRIB on disk
     existing_single = datasets_dir / "single_levels" / "2017" / "era5_single_2017_01.grib"
     existing_single.parent.mkdir(parents=True, exist_ok=True)
     existing_single.write_bytes(b"EXISTING_SINGLE")
@@ -184,7 +232,13 @@ def test_mounted_drive_uploader_and_streaming_pipeline(tmp_path, monkeypatch):
 
     monkeypatch.setitem(sys.modules, "cdsapi", types.SimpleNamespace(Client=_FakeCDSClient))
 
-    uploader = ttd.MountedDriveUploader(drive_dir)
+    fake_sess = _FakeDriveSession(valid_token="tok-1")
+    uploader = ttd.GoogleDriveUploader(
+        token="tok-1",
+        drive_folder="AIWP_data/datasets",
+        chunk_bytes=256 * 1024,
+        session=fake_sess,
+    )
     ok = ttd.run_download_and_transfer(
         years=[2017],
         months=["01"],
@@ -197,37 +251,60 @@ def test_mounted_drive_uploader_and_streaming_pipeline(tmp_path, monkeypatch):
         non_interactive=True,
     )
     assert ok
-    # Both pre-existing single and newly downloaded pressure landed in Drive and tracking updated
-    assert (drive_dir / "single_levels" / "2017" / "era5_single_2017_01.grib").read_bytes() == b"EXISTING_SINGLE"
-    assert (drive_dir / "pressure_levels" / "2017" / "era5_pressure_2017_01.grib").read_bytes() == b"NEW_PRESSURE"
-    # Local files deleted after verified upload
     assert not existing_single.exists()
     assert not (datasets_dir / "pressure_levels" / "2017" / "era5_pressure_2017_01.grib").exists()
     assert trk.get_tracking_status(2017, "01", "single", path=tfile) == (False, True)
     assert trk.get_tracking_status(2017, "01", "pressure", path=tfile) == (True, True)
 
 
-def test_transfer_does_not_cache_or_autoload_drive_tokens(tmp_path, monkeypatch):
+def test_token_normalization_and_no_disk_cache(tmp_path, monkeypatch):
+    assert ttd.normalize_drive_token("Bearer ya29.abc123 ") == "ya29.abc123"
+    with pytest.raises(ValueError, match="read-only Google API key"):
+        ttd.normalize_drive_token("AIzaSyFakeReadOnlyKey")
+
     fake_home = tmp_path / "home"
     fake_home.mkdir()
     monkeypatch.setenv("HOME", str(fake_home))
     monkeypatch.setenv("USERPROFILE", str(fake_home))
     (fake_home / ".aiwp_gdrive_token.json").write_text('{"token": "stale"}', encoding="utf-8")
-    monkeypatch.setattr(ttd, "_detect_local_drive_mounts", lambda: [])
 
     args = types.SimpleNamespace(
-        drive_dir=None,
         drive_token=None,
-        drive_auth_file=None,
         drive_folder=None,
         drive_folder_id=None,
         chunk_mb=16,
         non_interactive=True,
     )
-    with pytest.raises(RuntimeError, match="Missing Google Drive credentials"):
+    with pytest.raises(RuntimeError, match="Missing Google Drive access token"):
         ttd.resolve_drive_uploader(args)
 
-    # Explicit access_token never writes a token cache file
-    creds = ttd._load_oauth_credentials(access_token="ya29.ephemeral")
-    assert creds.token == "ya29.ephemeral"
-    assert not (fake_home / "client_secrets.json").exists()
+
+def test_reset_tracking_and_ignore_tracking_upload_existing(tmp_path, monkeypatch):
+    tfile = tmp_path / "era5_tracking.json"
+    ds_dir = tmp_path / "datasets"
+    s_file = ds_dir / "single_levels" / "2017" / "era5_single_2017_12.grib"
+    s_file.parent.mkdir(parents=True, exist_ok=True)
+    s_file.write_bytes(b"DEC_SINGLE")
+
+    trk.mark_transferred(2017, "01", "single", path=tfile)
+    data = trk.reset_tracking(datasets_dir=ds_dir, sync=True, path=tfile)
+    assert "01" not in data.get("2017", {})
+    assert data["2017"]["12"]["single_downloaded"] is True
+    assert data["2017"]["12"]["single_transferred"] is False
+
+    trk.mark_transferred(2017, "12", "single", path=tfile)
+    monkeypatch.setattr(ttd, "get_tracking_status", lambda y, m, k: trk.get_tracking_status(y, m, k, path=tfile))
+    assert ttd.find_existing_untransferred_files(ds_dir, [2017], ["12"], "pangu") == []
+    found = ttd.find_existing_untransferred_files(
+        ds_dir, [2017], ["12"], "pangu", include_tracked_transferred=True
+    )
+    assert [p for p, _ in found] == [s_file]
+
+    trk.mark_downloaded(2017, "05", "single", path=tfile)
+    pruned = trk.sync_from_datasets(datasets_dir=ds_dir, path=tfile, prune_missing=True, clear_missing_transferred=False)
+    assert "05" not in pruned.get("2017", {})
+    assert pruned["2017"]["12"]["single_transferred"] is True
+
+    s_file.unlink()
+    exact = trk.sync_from_datasets(datasets_dir=ds_dir, path=tfile, prune_missing=True, clear_missing_transferred=True)
+    assert exact == {}
