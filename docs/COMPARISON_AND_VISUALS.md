@@ -1,12 +1,12 @@
 # Gated Multi-Model Comparison & Rolling Animations (`common/compare_and_visualize.py`)
 
-`common/compare_and_visualize.py` (also runnable on Windows via `windows_local/run_compare.py`) is intentionally kept separate from `linux_hpc/run_model.py` and enforces a strict **completeness and timestamp-alignment gate**.
+`common/compare_and_visualize.py` is intentionally kept separate from `colab/run_model.py` and enforces a strict **completeness and timestamp-alignment gate**.
 
 ---
 
 ## 1. Gating Rules
 
-By default, `--models graphcast,fourcastnet,pangu` (also accepting `gc_topmodel` alias for `graphcast`) requires all three models to have valid `manifest.json` runs under `outputs/<model>/*/` that match:
+By default, `--models graphcast,fourcastnet,pangu` (also accepting `gc_topmodel` alias for `graphcast`) requires all three models to have valid `manifest.json` runs under `<out_dir>/<model>/*/` that match:
 1. Every requested `(init_time, lead_hours)` pair (`--range`, `--init-hour`, `--days`, `--stride-days`).
 2. Compatible global spatial grid (`grid_deg` and `(n_lat, n_lon)`), unless `--regrid-to <deg>` is passed explicitly.
 
@@ -18,9 +18,9 @@ If **any** model is missing or has mismatched timestamps/leads:
 
 ---
 
-## 2. Outputs (`outputs/comparison/<tag>/`)
+## 2. Outputs (`<out_dir>/comparison/<tag>/`)
 
-- `comparison_metrics.csv` — Merged long-format metrics across all models (uses Windows `PermissionError` fallback if locked).
+- `comparison_metrics.csv` — Merged long-format metrics across all models (uses `PermissionError` fallback if locked).
 - `comparison_metrics_wide.csv` — Side-by-side table (`truth_mean`, `<model>_pred_mean`, `<model>_rmse`, `<model>_mae`, `<model>_bias`, `<model>_acc`).
 - `comparison_summary.json` — Per-variable, per-model averages + `best_rmse_model`.
 - `comparison_manifest.json` — Provenance pointing to exact source run directories.
@@ -29,4 +29,4 @@ If **any** model is missing or has mismatched timestamps/leads:
 - **Rolling animations (restricted to 1–2 selected variables via `--anim-vars`):**
   - Default: `--anim-vars temp_2m_C,geopotential_500hPa_m2s2`
   - Modes (`--anim-mode`): `rollout`, `init_series`, or `both`.
-  - Saved as `.mp4` (when `ffmpeg` is in `PATH`) or `.gif` (via Pillow fallback).
+  - Saved as `.mp4` (when `ffmpeg` is installed via `colab/setup_colab.py`) or `.gif` (via Pillow fallback).

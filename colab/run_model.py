@@ -1,10 +1,9 @@
-"""Unified headless global model selector & runner (one model per invocation).
+"""Unified Colab/headless global model selector & runner (one model per invocation).
 
 Runs `graphcast` (or `gc_topmodel` alias), `fourcastnet`, or `pangu` over a
 `ddmmyy-ddmmyy` global evaluation window, or imports/standardizes external
 Pangu-Weather NetCDF outputs (`--import-path`).
-Supports interactive terminal prompts and strict `--non-interactive` CLI flags
-for Slurm/HPC batch jobs.
+Supports interactive prompts and strict `--non-interactive` CLI flags for Colab cells.
 """
 
 from __future__ import annotations
@@ -16,7 +15,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import xarray as xr
 
@@ -25,7 +24,7 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from common.download_common import prompt_choice, prompt_confirm, prompt_text
-from common.env_checks import run_env_checks
+from common.env_checks import detect_nvidia_gpus, is_colab, run_env_checks
 from common.era5_loader import build_init_schedule, parse_ddmmyy_range
 from common.backends.fourcastnet_backend import check_required_files as fcn_check, run_fourcastnet
 from common.backends.graphcast_backend import check_required_files as gc_check, run_graphcast
@@ -43,7 +42,7 @@ VARIANT_CHOICES = {
     "graphcast": [
         ("operational", "GraphCast_operational / gc_topmodel (0.25 deg, 13 pressure levels, precip output-only)"),
         ("graphcast", "GraphCast (0.25 deg, 37 pressure levels, precip input+output)"),
-        ("small", "GraphCast_small (1.0 deg, 13 pressure levels, low VRAM)"),
+        ("small", "GraphCast_small (1.0 deg, 13 pressure levels, low VRAM / Colab T4 friendly)"),
     ],
     "fourcastnet": [
         ("fcnv2_sm", "FourCastNet v2 Small / SFNO (73 channels, 0.25 deg)"),
@@ -70,17 +69,7 @@ def _normalize_model_choice(raw_model: str) -> Tuple[str, Optional[str]]:
 
 
 def _detect_gpus() -> List[str]:
-    try:
-        res = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            check=True,
-        )
-        return [line.strip() for line in res.stdout.splitlines() if line.strip()]
-    except Exception:
-        return []
+    return [f"{name} ({vram_gb:.1f} GB)" for name, vram_gb in detect_nvidia_gpus()]
 
 
 def _ask_int(prompt: str, default: int, min_val: int = 1, max_val: Optional[int] = None) -> int:
@@ -167,11 +156,11 @@ def _merge_shard_outputs(
 
 
 def main() -> int:
-    # Prevent XLA from preallocating all GPU memory up front
+    # Prevent XLA from preallocating all GPU memory up front (critical on Colab 16 GB T4)
     os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
     parser = argparse.ArgumentParser(
-        description="Unified headless global runner for GraphCast (gc_topmodel), FourCastNet, and Pangu-Weather (1 model per run)."
+        description="Unified Colab global runner for GraphCast (gc_topmodel), FourCastNet, and Pangu-Weather (1 model per run)."
     )
     parser.add_argument("--model", choices=["graphcast", "gc_topmodel", "fourcastnet", "pangu"], default=None)
     parser.add_argument("--variant", type=str, default=None, help="Model checkpoint/variant")
@@ -193,23 +182,14 @@ def main() -> int:
     parser.add_argument("--zarr", action="store_true", help="Also write forecast.zarr alongside forecast.nc")
     parser.add_argument("--check-only", action="store_true", help="Verify weights + ERA5 GRIBs + env checks and exit")
     parser.add_argument("--skip-plots", action="store_true", help="Skip individual model plots")
-    parser.add_argument("--allow-unsafe-vram", action="store_true", help="Bypass Windows 8 GB VRAM guard")
     parser.add_argument("--non-interactive", action="store_true", help="Fail fast on missing inputs; never prompt")
     args = parser.parse_args()
 
-    # Automated version-skew & prerequisite guard
-    env_mode = "windows_local" if sys.platform.startswith("win") else "linux_gpu_run"
-    is_cpu_or_small = (args.device == "cpu") or (args.variant == "small")
+    env_mode = "colab" if is_colab() else ("windows_local" if sys.platform.startswith("win") else "linux_gpu_run")
     env_report = run_env_checks(
         mode=env_mode,
         require_venv=False,
-        strict_windows_hardware=(
-            sys.platform.startswith("win")
-            and not args.check_only
-            and args.import_path is None
-            and not is_cpu_or_small
-        ),
-        allow_unsafe_vram=args.allow_unsafe_vram,
+        strict_windows_hardware=False,
     )
     if not env_report.ok:
         env_report.print_summary("Pre-Run Environment Guard")
@@ -222,9 +202,10 @@ def main() -> int:
         else:
             datasets_dir = ROOT_DIR / "datasets"
 
+    gpu_info = detect_nvidia_gpus()
     gpus = _detect_gpus()
     if not args.non_interactive and args.model is None:
-        print("\n=== Unified Global AI Weather Model Runner (Headless / HPC) ===")
+        print("\n=== Unified Global AI Weather Model Runner (Colab) ===")
         print(f"Datasets dir: {datasets_dir}")
         if gpus:
             print(f"Detected {len(gpus)} GPU(s): " + " | ".join(gpus))
@@ -294,12 +275,18 @@ def main() -> int:
     precision = args.precision or (
         DEFAULT_PRECISION[model] if args.non_interactive else prompt_choice(
             "Numerical precision:",
-            [("bf16", "bfloat16 (recommended for GraphCast)"), ("fp16", "float16 (recommended for FourCastNet)"), ("fp32", "float32 (default for Pangu ONNX)")],
+            [("bf16", "bfloat16 (recommended for GraphCast)"), ("fp16", "float16 (recommended for FourCastNet)"), ("fp32", "float32 (default for Pangu ONNX / CPU)")],
             default_key=DEFAULT_PRECISION[model],
         )
     )
     device = args.device or ("auto" if args.non_interactive else prompt_text("Device ('auto', 'cpu', or 'cuda:0')", default="auto"))
     seed = args.seed if args.seed is not None else (0 if args.non_interactive else _ask_int("Random seed", default=0, min_val=0))
+
+    if gpu_info and max(v for _, v in gpu_info) < 20.0 and model == "graphcast" and variant in ("operational", "graphcast") and device != "cpu":
+        print(
+            f"[TIP] Running global 0.25-deg GraphCast ({variant}) on {gpu_info[0][0]} ({gpu_info[0][1]:.1f} GB VRAM). "
+            "Keep --batch-size 1; if VRAM OOM occurs on T4 16 GB, switch to `--variant small` (1.0 deg) or an L4/A100 runtime."
+        )
 
     auto_multi_gpu = args.auto_multi_gpu
     if (

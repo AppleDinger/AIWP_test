@@ -40,7 +40,7 @@ model,variant,init_time,valid_time,lead_hours,variable,pred_mean,truth_mean,rmse
   - `valid_time(init_time, lead_hours)` (`datetime64[ns]`)
   - `lat` (ascending `-90..90`), `lon` (ascending `0..360`)
 - **Data variables:** All 7 canonical variables stored as `float32` (`precip_6h_mm` is filled with `NaN` with a metadata note when unsupported).
-- Pass `--zarr` to `linux_hpc/run_model.py` to also write `forecast.zarr` alongside `forecast.nc`.
+- Pass `--zarr` to `colab/run_model.py` to also write `forecast.zarr` alongside `forecast.nc`.
 
 ---
 

@@ -371,7 +371,7 @@ def _validate_cds_key(key: str) -> str:
 
 
 def ensure_cds_credentials(cds_key: str | None = None, non_interactive: bool = False) -> None:
-    """Resolve CDS API credentials cleanly via CLI flag, env, ~/.cdsapirc, .env, or terminal prompt."""
+    """Resolve CDS API credentials cleanly via CLI flag, env, ~/.cdsapirc, Drive, .env, or prompt."""
     cdsapirc_path = Path.home() / ".cdsapirc"
     url = os.environ.get("CDSAPI_URL", "").strip() or "https://cds.climate.copernicus.eu/api"
 
@@ -390,6 +390,20 @@ def ensure_cds_credentials(cds_key: str | None = None, non_interactive: bool = F
     if is_nonempty(cdsapirc_path):
         return
 
+    # Check optional Drive-backed .cdsapirc paths on Google Colab so keys persist across sessions
+    extra_rc_candidates = [
+        Path(p) for p in (
+            os.environ.get("AIWP_CDSAPIRC", "").strip(),
+            "/content/drive/MyDrive/AIWP_data/.cdsapirc",
+            "/content/drive/MyDrive/.cdsapirc",
+        ) if p
+    ]
+    for rc_cand in extra_rc_candidates:
+        if is_nonempty(rc_cand):
+            os.environ["CDSAPI_API_RC"] = str(rc_cand)
+            shutil.copy2(rc_cand, cdsapirc_path)
+            return
+
     dotenv_key = _read_dotenv_key(ROOT_DIR / ".env")
     if dotenv_key:
         key = _validate_cds_key(dotenv_key)
@@ -399,7 +413,8 @@ def ensure_cds_credentials(cds_key: str | None = None, non_interactive: bool = F
 
     if non_interactive or not sys.stdin.isatty():
         raise RuntimeError(
-            "Missing CDSAPI_KEY in non-interactive mode. Pass --cds-key <KEY>, set CDSAPI_KEY, or configure ~/.cdsapirc."
+            "Missing CDSAPI_KEY in non-interactive mode. Set os.environ['CDSAPI_KEY'], "
+            "pass --cds-key <KEY>, or save ~/.cdsapirc (or /content/drive/MyDrive/AIWP_data/.cdsapirc on Colab)."
         )
 
     key = getpass.getpass(

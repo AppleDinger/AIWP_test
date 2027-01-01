@@ -1,11 +1,11 @@
 """Automated prerequisite, version-skew, and hardware-boundary checks for AIWP_test.
 
 Checks:
-  1. Python version skew (flags Python 3.13/3.14+ for jax[cuda12]/graphcast; targets 3.10-3.12).
-  2. Virtual environment (.venv) activation check.
-  3. Library & CUDA skew (xarray<=2026.2.0 + weathernext constraint, jax cuda12 vs cuda13).
-  4. System/GRIB prerequisites (eccodes, cfgrib, netCDF4, h5netcdf, ffmpeg).
-  5. Windows local VRAM/RAM guard against full global CUDA12 wheelhouse/inference on 8 GB VRAM.
+  1. Runtime & Python version check (targets Python 3.10-3.12 for GPU stacks; Colab-aware).
+  2. Virtual environment (.venv) check (automatically skipped on Google Colab).
+  3. Library & CUDA skew (xarray<=2026.2.0 + weathernext constraint, jax/torch/onnxruntime GPU).
+  4. System/GRIB prerequisites (eccodes, cfgrib, netCDF4, h5netcdf, zarr, ffmpeg).
+  5. Optional local low-VRAM Windows warning for full global inference.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass, field
 import importlib
+import importlib.util
 import os
 from pathlib import Path
 import platform
@@ -25,6 +26,16 @@ from typing import List, Optional, Tuple
 
 SUPPORTED_GPU_PY_MINORS = {(3, 10), (3, 11), (3, 12)}
 XARRAY_MAX_VERSION = (2026, 2, 0)
+
+
+def is_colab() -> bool:
+    """Return True when executing inside a Google Colab runtime."""
+    return (
+        "COLAB_RELEASE_TAG" in os.environ
+        or "COLAB_GPU" in os.environ
+        or "COLAB_BACKEND_VERSION" in os.environ
+        or importlib.util.find_spec("google.colab") is not None
+    )
 
 
 @dataclass
@@ -152,19 +163,17 @@ def check_python_version(
 
     if ver_tuple >= (3, 13):
         msg = (
-            f"{ver_label} detected: Python 3.13/3.14+ lacks prebuilt jax[cuda12]/graphcast/weathernext wheels. "
-            "Target Python 3.10-3.12 (recommended: 3.11) for GPU wheelhouses and model inference."
+            f"{ver_label} detected: Python 3.13/3.14+ lacks prebuilt wheels for some jax/graphcast/weathernext stacks. "
+            "Target Python 3.10-3.12 (recommended: 3.11) for GPU model inference."
         )
         if mode in ("linux_gpu_build", "linux_gpu_run"):
             report.add_error(msg)
         else:
-            report.add_warning(
-                msg + " (Local Windows GRIB inspection/CSV/plotting still works if cfgrib/eccodes/xarray are installed.)"
-            )
+            report.add_warning(msg)
     elif ver_tuple not in SUPPORTED_GPU_PY_MINORS:
-        if mode in ("linux_gpu_build", "linux_gpu_run"):
+        if mode in ("linux_gpu_build", "linux_gpu_run", "colab"):
             report.add_warning(
-                f"{ver_label} is outside the primary Python 3.10-3.12 GPU target (use portable Python 3.11 if FourCastNet/Earth2Studio is needed)."
+                f"{ver_label} is outside the primary Python 3.10-3.12 GPU target."
             )
 
 
@@ -241,11 +250,10 @@ def check_system_prereqs(
 
 
 def check_cuda_skew(report: EnvCheckReport, expected_cuda: Optional[str] = None) -> None:
-    """Check JAX/CUDA backend consistency on Linux without guessing on Windows."""
+    """Check JAX/PyTorch/ONNX Runtime GPU backend availability."""
     if sys.platform.startswith("win"):
         report.add_info(
-            "Windows host detected: do not guess Linux jax[cuda12] vs jax[cuda13] wheels here. "
-            "Run `bash linux_hpc/hpc_probe.sh` on the target Linux HPC node first."
+            "Windows host detected: run heavy global 0.25-deg model inference on Google Colab via VS Code Colab extension."
         )
         return
 
@@ -253,7 +261,7 @@ def check_cuda_skew(report: EnvCheckReport, expected_cuda: Optional[str] = None)
     if gpus:
         report.add_info("Detected NVIDIA GPUs: " + ", ".join(f"{n} ({v} GB)" for n, v in gpus))
     else:
-        report.add_warning("No NVIDIA GPU detected via nvidia-smi on this Linux node.")
+        report.add_warning("No NVIDIA GPU detected via nvidia-smi (CPU fallback will be used).")
 
     try:
         import jax
@@ -261,13 +269,28 @@ def check_cuda_skew(report: EnvCheckReport, expected_cuda: Optional[str] = None)
         report.add_info(f"jax=={jax.__version__} devices={devs}")
         if gpus and not any("cuda" in d.lower() or "gpu" in d.lower() for d in devs):
             report.add_warning(
-                "NVIDIA GPU present but JAX initialized on CPU only. Verify `jax[cuda12]` vs `jax[cuda13]` matches node CUDA."
+                "NVIDIA GPU present but JAX initialized on CPU only. Verify Colab GPU runtime is connected."
             )
     except ImportError:
         report.add_info("jax not installed in this environment.")
 
+    try:
+        import torch
+        cuda_ok = torch.cuda.is_available()
+        report.add_info(f"torch=={torch.__version__} cuda_available={cuda_ok}")
+        if gpus and not cuda_ok:
+            report.add_warning("NVIDIA GPU present but PyTorch CUDA is unavailable.")
+    except ImportError:
+        report.add_info("torch not installed in this environment.")
+
+    try:
+        import onnxruntime as ort
+        report.add_info(f"onnxruntime=={ort.__version__} providers={ort.get_available_providers()}")
+    except ImportError:
+        report.add_info("onnxruntime not installed in this environment.")
+
     if expected_cuda:
-        report.add_info(f"Probed/expected CUDA target: {expected_cuda}")
+        report.add_info(f"Expected CUDA target: {expected_cuda}")
 
 
 def guard_windows_gpu_memory(
@@ -277,7 +300,7 @@ def guard_windows_gpu_memory(
     allow_override: bool = False,
     strict: bool = False,
 ) -> None:
-    """Guard Windows local machines (e.g. RTX 4060 8 GB VRAM / 16 GB RAM) from full global CUDA12 runs."""
+    """Warn Windows local machines (e.g. 8 GB VRAM / 16 GB RAM) against running heavy global GPU runs locally."""
     if not sys.platform.startswith("win"):
         return
 
@@ -290,9 +313,8 @@ def guard_windows_gpu_memory(
         max_vram = max(v for _, v in gpus)
         if max_vram < min_vram_gb:
             msg = (
-                f"Windows GPU has {max_vram:.1f} GB VRAM (< {min_vram_gb:.0f} GB required for full global 0.25-deg GraphCast/CUDA12). "
-                "Use `windows_local/` only for GRIB inspection, subset sanity plots, CSV checks, and post-processing; "
-                "run full global inference and wheelhouse builds on `linux_hpc/`."
+                f"Windows GPU has {max_vram:.1f} GB VRAM (< {min_vram_gb:.0f} GB required for full global 0.25-deg GraphCast). "
+                "Connect VS Code to Google Colab (`colab/AIWP_Colab_Runner.ipynb`) for full global inference."
             )
             if strict and not allow_override:
                 report.add_error(msg)
@@ -301,7 +323,7 @@ def guard_windows_gpu_memory(
     if ram_gb is not None and ram_gb < min_ram_gb:
         msg = (
             f"Windows system RAM is {ram_gb:.1f} GB (< {min_ram_gb:.0f} GB recommended for global 0.25-deg arrays). "
-            "Avoid loading full global multi-day 37-level cubes locally; use `linux_hpc/` for full-grid runs."
+            "Avoid loading full global multi-day 37-level cubes locally; run inference on Google Colab."
         )
         if strict and not allow_override:
             report.add_error(msg)
@@ -310,7 +332,7 @@ def guard_windows_gpu_memory(
 
 
 def run_env_checks(
-    mode: str = "windows_local",
+    mode: str = "colab",
     target_python: Optional[str] = None,
     require_venv: bool = True,
     strict_windows_hardware: bool = False,
@@ -319,13 +341,15 @@ def run_env_checks(
 ) -> EnvCheckReport:
     report = EnvCheckReport()
 
-    if require_venv and mode != "datasets":
+    if require_venv and mode not in ("datasets", "colab"):
         if is_venv_active():
             report.add_info(f"Virtual environment active: {sys.prefix}")
         else:
             report.add_warning(
                 "No .venv active! Activate `.venv` first (`source .venv/bin/activate` on Linux or `.\\.venv\\Scripts\\Activate.ps1` on Windows)."
             )
+    elif mode == "colab":
+        report.add_info(f"Colab runtime Python: {sys.executable}")
 
     check_python_version(report, mode=mode, target_python=target_python)
 
@@ -354,13 +378,14 @@ def run_env_checks(
 
 
 def main() -> int:
+    default_mode = "colab" if is_colab() else ("windows_local" if sys.platform.startswith("win") else "linux_gpu_run")
     parser = argparse.ArgumentParser(description="Run AIWP_test prerequisite and version-skew checks.")
     parser.add_argument(
         "--mode",
-        choices=["datasets", "windows_local", "linux_gpu_build", "linux_gpu_run"],
-        default="windows_local" if sys.platform.startswith("win") else "linux_gpu_run",
+        choices=["datasets", "colab", "windows_local", "linux_gpu_build", "linux_gpu_run"],
+        default=default_mode,
     )
-    parser.add_argument("--target-python", type=str, default=None, help="Target Python version (e.g. 3.11) for wheelhouse builds")
+    parser.add_argument("--target-python", type=str, default=None, help="Target Python version (e.g. 3.11) for GPU checks")
     parser.add_argument("--expected-cuda", type=str, default=None, help="Probed CUDA target (cuda12 or cuda13)")
     parser.add_argument("--no-venv-check", action="store_true")
     parser.add_argument("--strict-windows-hardware", action="store_true")

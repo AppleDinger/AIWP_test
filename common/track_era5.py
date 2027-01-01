@@ -1,7 +1,7 @@
 """Track downloaded and transferred global ERA5 monthly files outside `datasets/`.
 
 Maintains `era5_tracking.json` at the repository root (outside `datasets/` so
-the `datasets/` folder can be moved/transferred to external drives & HPC as-is).
+the `datasets/` folder can be moved/archived to external drives or cloud storage as-is).
 Uses ONLY Python stdlib (+ optional tkinter in GUI mode).
 """
 

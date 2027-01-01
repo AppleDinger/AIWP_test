@@ -120,20 +120,20 @@ def run_fourcastnet(
     device: str = "auto",
     seed: int = 0,
 ) -> Tuple[List[Dict[str, Any]], xr.Dataset, Dict[str, Any], Optional[xr.Dataset], Optional[xr.Dataset], str]:
+    fcn_dir = cache_root / "fcn_cache"
+    fcn_dir.mkdir(parents=True, exist_ok=True)
+    os.environ["EARTH2STUDIO_CACHE"] = str(fcn_dir.resolve())
+
     try:
         import torch
         from earth2studio.models import px as e2_px
     except ImportError as exc:
         raise RuntimeError(
             "FourCastNet runner requires `torch` and `earth2studio` (Python 3.10-3.12). "
-            f"Import failed: {exc}. Run `python linux_hpc/download_setup_bundle.py --python-version 3.11` "
-            "and `bash linux_hpc/setup_hpc_offline.sh` on the HPC node."
+            f"Import failed: {exc}. Run `python colab/setup_colab.py --profile all` first."
         ) from exc
 
     torch.manual_seed(int(seed))
-    fcn_dir = cache_root / "fcn_cache"
-    fcn_dir.mkdir(parents=True, exist_ok=True)
-    os.environ.setdefault("EARTH2STUDIO_CACHE", str(fcn_dir.resolve()))
 
     model_cls = e2_px.SFNO if variant == "fcnv2_sm" else e2_px.FCN
     model = model_cls.load_model(model_cls.load_default_package())

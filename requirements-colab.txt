@@ -1,0 +1,28 @@
+# Google Colab runtime dependencies (Ubuntu Linux, Python 3.10-3.12)
+# Colab pre-installs CUDA-matched `jax` and `torch`. Run `python colab/setup_colab.py`
+# to install system libraries (libeccodes0, ffmpeg) and Python packages without
+# overwriting Colab's pre-installed GPU drivers/wheels.
+cdsapi>=0.7.0
+numpy>=1.26,<3.0
+xarray>=2024.1.0,<=2026.2.0
+cfgrib>=0.9.10
+eccodes>=1.6.0
+netCDF4>=1.6.0
+h5netcdf>=1.3.0
+zarr>=2.16.0
+pandas>=2.1.0
+scipy>=1.11.0
+matplotlib>=3.8.0
+pillow>=10.0.0
+pytest>=8.0.0
+gcsfs>=2024.2.0
+dm-haiku>=0.0.12
+dm-tree>=0.1.8
+chex>=0.1.86
+jraph>=0.0.6.dev0
+dinosaur-dycore>=1.2.0
+gdm-xarray-jax @ git+https://github.com/google-deepmind/xarray_jax.git@v0.1.1
+graphcast @ git+https://github.com/google-deepmind/graphcast.git
+# Optional Google DeepMind WeatherNext (requires xarray<=2026.2.0):
+# weathernext @ git+https://github.com/google-deepmind/weathernext.git
+earth2studio[fcn,pangu]>=0.4.0

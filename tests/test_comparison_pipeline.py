@@ -29,7 +29,6 @@ from common.metrics_io import (
 )
 from common.backends.pangu_importer import import_pangu_outputs
 import common.compare_and_visualize as cmp_viz
-from linux_hpc.download_setup_bundle import split_requirements_file
 
 
 def _synthetic_canonical(init_times, leads, seed_offset: float = 0.0, precip_supported: bool = True):
@@ -218,21 +217,3 @@ def test_gating_no_overlap_reports_none(tmp_path):
     ok, _, overlap = cmp_viz.verify_gate(tmp_path, ["graphcast", "fourcastnet", "pangu"], [dt.datetime(2024, 1, 2, 0, 0)], leads)
     assert not ok
     assert overlap is None
-
-
-def test_split_requirements_separates_vcs_and_cuda_variant(tmp_path):
-    req = tmp_path / "req.txt"
-    req.write_text(
-        "# comment\n"
-        "numpy>=1.26\n"
-        'jax[cuda12]>=0.4.28 ; sys_platform == "linux"\n'
-        "gdm-xarray-jax @ git+https://github.com/google-deepmind/xarray_jax.git@v0.1.1\n"
-        "graphcast @ git+https://github.com/google-deepmind/graphcast.git\n",
-        encoding="utf-8",
-    )
-    pypi_12, vcs = split_requirements_file(req, target_os="linux_x86_64", cuda_variant="cuda12")
-    assert "jax[cuda12]>=0.4.28" in pypi_12
-    assert len(vcs) == 2
-
-    pypi_13, _ = split_requirements_file(req, target_os="linux_x86_64", cuda_variant="cuda13")
-    assert "jax[cuda13]>=0.4.28" in pypi_13

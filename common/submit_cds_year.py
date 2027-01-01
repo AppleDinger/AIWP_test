@@ -44,6 +44,7 @@ from common.download_common import (
     prompt_text,
     warn_if_cds_lag_applies,
 )
+from common.env_checks import is_colab
 from common.track_era5 import (
     get_tracking_status,
     mark_downloaded,
@@ -332,6 +333,13 @@ def submit_downloads(
 
     warn_if_cds_lag_applies(years, months)
 
+    if is_colab() and (len(years) > 1 or len(months) > 3):
+        print(
+            f"[COLAB DISK NOTE] Downloading {len(years)} year(s) x {len(months)} month(s) of global 0.25-deg ERA5 "
+            "requires substantial disk space (tens to hundreds of GB). Ensure `--datasets-dir` points to storage "
+            "with sufficient quota (e.g. Colab Pro disk or large Google Drive), or target specific months (`--years 2024 --months 01`)."
+        )
+
     year_label = f"{years[0]}" if len(years) == 1 else f"{years[0]}-{years[-1]} ({len(years)}y)"
     print(
         f"\n=== Global CDS Plan: {len(tasks)} request(s) | profile={profile} | years={year_label} | "
@@ -352,7 +360,7 @@ def submit_downloads(
         except OSError as exc:
             print(
                 f"[FAIL] Cannot resolve cds.climate.copernicus.eu ({exc}). "
-                "If this node uses a proxy, set HTTPS_PROXY/https_proxy; if air-gapped, run `python common/submit_cds_year.py` on an internet-connected machine and transfer `datasets/`."
+                "Verify internet access or set HTTPS_PROXY/https_proxy if behind a proxy."
             )
             return False
 
@@ -381,8 +389,8 @@ def submit_downloads(
         print(f"\n[FAIL] {len(errors)} request(s) failed. Re-run the same command to resume remaining/pending jobs.")
         return False
     print(f"\n[PASS] ALL GLOBAL ERA5 DOWNLOADS COMPLETE ({year_label}, {len(months)} months/year, profile={profile})!")
-    print("       Tip: After transferring datasets/ to HPC or backup drive, mark them with:")
-    print(f"       python common/track_era5.py --mark-all-transferred")
+    print("       Tip: If you later offload or archive datasets/ to Drive/backup, mark them with:")
+    print("       python common/track_era5.py --mark-all-transferred")
     return True
 
 

@@ -1,4 +1,4 @@
-"""Unit tests for multi-system version-skew guards, Windows CSV fallback, and dataset-first independence."""
+"""Unit tests for Colab guards, dependency filtering, CSV fallback, and dataset-first independence."""
 
 from __future__ import annotations
 
@@ -13,14 +13,17 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
-from common.env_checks import EnvCheckReport, check_python_version, _parse_version_tuple
+from colab.download_weights import select_graphcast_models, verify_graphcast_assets
+from colab.run_model import _make_run_dir, _normalize_model_choice
+from colab.setup_colab import filter_specs_for_profile
+from common.download_common import FALLBACK_MODELS, GCS_STATS_AND_SAMPLE, ensure_cds_credentials
+from common.env_checks import EnvCheckReport, check_python_version, is_colab, run_env_checks, _parse_version_tuple
 from common.metrics_io import CSV_FIELDNAMES, write_csv_with_fallback
-from linux_hpc.run_model import _normalize_model_choice
 
 
-def test_python_version_skew_flags_313_and_314_for_gpu():
+def test_python_version_skew_flags_313_and_314():
     rep13 = EnvCheckReport()
-    check_python_version(rep13, mode="linux_gpu_build", target_python="3.13")
+    check_python_version(rep13, mode="linux_gpu_run", target_python="3.13")
     assert not rep13.ok
     assert any("3.13/3.14+" in e for e in rep13.errors)
 
@@ -28,13 +31,30 @@ def test_python_version_skew_flags_313_and_314_for_gpu():
     check_python_version(rep14, mode="linux_gpu_run", target_python="3.14")
     assert not rep14.ok
 
+    rep_colab_313 = EnvCheckReport()
+    check_python_version(rep_colab_313, mode="colab", target_python="3.13")
+    assert rep_colab_313.ok
+    assert any("3.13/3.14+" in w for w in rep_colab_313.warnings)
+
     rep11 = EnvCheckReport()
-    check_python_version(rep11, mode="linux_gpu_build", target_python="3.11")
+    check_python_version(rep11, mode="colab", target_python="3.11")
     assert rep11.ok
+    assert not rep11.warnings
 
     rep_ds = EnvCheckReport()
     check_python_version(rep_ds, mode="datasets", target_python="3.13")
     assert rep_ds.ok
+
+
+def test_colab_detection_and_no_venv_warning(monkeypatch):
+    monkeypatch.delenv("COLAB_RELEASE_TAG", raising=False)
+    monkeypatch.delenv("COLAB_GPU", raising=False)
+    monkeypatch.delenv("COLAB_BACKEND_VERSION", raising=False)
+    monkeypatch.setenv("COLAB_RELEASE_TAG", "release-test")
+    assert is_colab()
+
+    rep = run_env_checks(mode="colab", require_venv=True)
+    assert not any("No .venv active" in w for w in rep.warnings)
 
 
 def test_version_tuple_parser_for_xarray_pin():
@@ -43,13 +63,60 @@ def test_version_tuple_parser_for_xarray_pin():
     assert _parse_version_tuple("2026.3.1") > (2026, 2, 0)
 
 
+def test_filter_specs_for_colab_profiles():
+    req = ROOT_DIR / "requirements-colab.txt"
+    ds_specs = filter_specs_for_profile(req, "datasets")
+    assert ds_specs == ["cdsapi>=0.7.0"]
+
+    gc_specs = filter_specs_for_profile(req, "graphcast")
+    assert any(s.startswith("graphcast") for s in gc_specs)
+    assert not any("earth2studio" in s for s in gc_specs)
+
+    fcn_specs = filter_specs_for_profile(req, "fourcastnet")
+    assert "earth2studio[fcn]>=0.4.0" in fcn_specs
+    assert not any(s.startswith("graphcast") for s in fcn_specs)
+
+    pangu_specs = filter_specs_for_profile(req, "pangu")
+    assert "earth2studio[pangu]>=0.4.0" in pangu_specs
+
+    all_specs = filter_specs_for_profile(req, "all")
+    assert any("earth2studio[fcn,pangu]" in s for s in all_specs)
+    assert any(s.startswith("graphcast") for s in all_specs)
+
+
+def test_colab_download_weights_selection_and_verify(tmp_path):
+    assert select_graphcast_models(None, "small", non_interactive=True) == [FALLBACK_MODELS[0]]
+    assert select_graphcast_models(None, "gc_topmodel", non_interactive=True) == [FALLBACK_MODELS[2]]
+    assert len(select_graphcast_models(None, "all", non_interactive=True)) == len(FALLBACK_MODELS)
+
+    gc_dir = tmp_path / "gc_cache"
+    gc_dir.mkdir(parents=True)
+    selected = [FALLBACK_MODELS[0]]
+    assert not verify_graphcast_assets(gc_dir, selected)
+
+    (gc_dir / Path(FALLBACK_MODELS[0]).name).write_bytes(b"npz")
+    for s in GCS_STATS_AND_SAMPLE:
+        (gc_dir / Path(s).name).write_bytes(b"nc")
+    assert verify_graphcast_assets(gc_dir, selected)
+
+
+def test_colab_run_dir_and_gc_topmodel_alias(tmp_path):
+    model, alias = _normalize_model_choice("gc_topmodel")
+    assert model == "graphcast"
+    assert alias == "gc_topmodel"
+    assert _normalize_model_choice("graphcast") == ("graphcast", None)
+
+    out_dir = _make_run_dir(tmp_path, "graphcast", "010124-210124", "operational", 10, 10, "00")
+    assert out_dir == tmp_path / "graphcast" / "010124_210124_operational_h00_d10_s10"
+
+
 def test_windows_csv_permission_error_fallback(tmp_path, monkeypatch):
     target = tmp_path / "metrics.csv"
     real_open = Path.open
 
     def fake_open(self, mode="r", *args, **kwargs):
         if self == target and "w" in mode:
-            raise PermissionError("Simulated Excel file lock on Windows")
+            raise PermissionError("Simulated lock")
         return real_open(self, mode, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", fake_open)
@@ -62,13 +129,6 @@ def test_windows_csv_permission_error_fallback(tmp_path, monkeypatch):
     with written_path.open("r", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     assert len(rows) == 1
-
-
-def test_gc_topmodel_alias():
-    model, alias = _normalize_model_choice("gc_topmodel")
-    assert model == "graphcast"
-    assert alias == "gc_topmodel"
-    assert _normalize_model_choice("graphcast") == ("graphcast", None)
 
 
 def test_dataset_downloader_imports_without_ml_packages(monkeypatch):
@@ -97,23 +157,21 @@ def test_pangu_onnx_recursive_resolution(tmp_path):
     assert _resolve_pangu_onnx(tmp_path / "pangu_cache", "pangu_weather_24.onnx") == target
 
 
-def test_hpc_offline_verify_bundle_detects_ready_bundle(tmp_path):
-    from common.download_common import FALLBACK_MODELS, GCS_STATS_AND_SAMPLE
-    from hpc_offline.verify_offline_bundle import verify_bundle
+def test_drive_cdsapirc_fallback(tmp_path, monkeypatch):
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+    monkeypatch.delenv("CDSAPI_KEY", raising=False)
+    monkeypatch.delenv("CDSAPI_URL", raising=False)
 
-    (tmp_path / "python_portable.tar.gz").write_bytes(b"tar")
-    wdir = tmp_path / "wheelhouse"
-    wdir.mkdir()
-    for name in ("pip-24.0.whl", "xarray-2025.1.whl", "cfgrib-0.9.whl", "eccodes-1.6.whl", "jax-0.4.whl", "torch-2.2.whl", "earth2studio-0.4.whl"):
-        (wdir / name).write_bytes(b"whl")
+    drive_rc = tmp_path / "drive_cdsapirc"
+    drive_rc.write_text("url: https://cds.climate.copernicus.eu/api\nkey: 00000000-0000-0000-0000-000000000000\n", encoding="utf-8")
+    monkeypatch.setenv("AIWP_CDSAPIRC", str(drive_rc))
 
-    gc_dir = tmp_path / "outputs" / "gc_cache"
-    gc_dir.mkdir(parents=True)
-    (gc_dir / Path(FALLBACK_MODELS[0]).name).write_bytes(b"npz")
-    for s in GCS_STATS_AND_SAMPLE:
-        (gc_dir / Path(s).name).write_bytes(b"nc")
-
-    assert verify_bundle(root_dir=tmp_path, cache_root=tmp_path / "outputs", wheel_dir=wdir, datasets_dir=tmp_path / "datasets")
+    ensure_cds_credentials(non_interactive=True)
+    assert (fake_home / ".cdsapirc").exists()
+    assert "00000000-0000-0000-0000-000000000000" in (fake_home / ".cdsapirc").read_text(encoding="utf-8")
 
 
 def test_tracking_confirmation_skips_or_redownloads(tmp_path, monkeypatch):
@@ -129,12 +187,10 @@ def test_tracking_confirmation_skips_or_redownloads(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(scy, "sync_from_datasets", lambda d: {})
 
-    # Mark 2017-01 single as transferred (and NOT on disk in tmp_path/datasets)
     trk.mark_downloaded(2017, "01", "single", path=tfile)
     trk.mark_transferred(2017, "01", "single", path=tfile)
     ds_dir = tmp_path / "datasets"
 
-    # Interactive TTY simulation: user confirms skip ('True') -> only pressure task remains
     monkeypatch.setattr(scy.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(scy, "prompt_confirm", lambda *a, **kw: True)
     tasks_skip = scy.collect_tasks_with_tracking(
@@ -142,7 +198,6 @@ def test_tracking_confirmation_skips_or_redownloads(tmp_path, monkeypatch):
     )
     assert [t[3] for t in tasks_skip] == [(2017, "pressure", "01")]
 
-    # User answers 'n' (lost datasets -> re-download) -> both single & pressure are queued
     monkeypatch.setattr(scy, "prompt_confirm", lambda *a, **kw: False)
     tasks_redl = scy.collect_tasks_with_tracking(
         ds_dir, years=[2017], months=["01"], profile="pangu", non_interactive=False
@@ -196,16 +251,13 @@ def test_two_phase_submit_all_then_download(tmp_path, monkeypatch):
     ]
 
     submitted = scy._submit_all_upfront(tasks, pending_path=pending_file, pace_seconds=0.0)
-    # Phase 1 submitted ALL jobs before ANY download ran
     assert events == [("submit", "2017_01_single"), ("submit", "2017_01_pressure")]
     saved_pending = scy._load_pending_jobs(pending_file)
     assert len(saved_pending) == 2
 
-    # Phase 2 downloads and clears pending jobs
     for task, remote in submitted:
         scy._download_submitted_task(task, remote, pending_path=pending_file)
     assert len(events) == 4
     assert events[2][0] == "download" and events[3][0] == "download"
     assert scy._load_pending_jobs(pending_file) == {}
     assert (tmp_path / "s1.grib").exists() and (tmp_path / "p1.grib").exists()
-

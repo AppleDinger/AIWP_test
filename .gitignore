@@ -13,12 +13,7 @@ logs/
 .env
 __pycache__/
 .venv/
-.hpc_prefetch_venv/
 .pytest_cache/
-wheelhouse/
-python_portable/
-python_portable.tar.gz
-*.whl
 *.part
 *.tmp
 era5_requested_years.json

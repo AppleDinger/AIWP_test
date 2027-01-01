@@ -1,6 +1,6 @@
 # External Pangu-Weather Handoff & Standardization Guide
 
-If you or a teammate run **Pangu-Weather** separately on another machine and get NetCDF (`.nc`) predictions, use `linux_hpc/run_model.py --model pangu --import-path <file_or_dir>` to validate, evaluate against ERA5 truth, and register the run under `outputs/pangu/` for gated 3-model comparison.
+If you or a teammate run **Pangu-Weather** separately on another machine and have NetCDF (`.nc`) predictions, upload them to `/content` or Google Drive and use `colab/run_model.py --model pangu --import-path <file_or_dir>` to validate, evaluate against ERA5 truth, and register the run under `<out_dir>/pangu/` for gated 3-model comparison.
 
 ---
 
@@ -22,18 +22,20 @@ Coordinates (`latitude`/`longitude`, descending `lat`, `-180..180` `lon`) are au
 
 ---
 
-## 2. Import Command
+## 2. Import Command (Colab Cell)
 
 ```bash
-python linux_hpc/run_model.py \
+!python colab/run_model.py \
   --model pangu \
   --variant pangu24_6 \
-  --import-path /path/to/pangu_outputs_nc \
-  --range 010124-310124 \
+  --import-path /content/drive/MyDrive/AIWP_data/pangu_outputs_nc \
+  --range 010124-210124 \
   --init-hour 00 \
   --days 10 \
   --stride-days 10 \
+  --datasets-dir /content/AIWP_data/datasets \
+  --out-dir /content/AIWP_data/outputs \
   --non-interactive
 ```
 
-This creates `outputs/pangu/<run_id>/` with `metrics.csv`, `summary.json`, `forecast.nc`, `manifest.json`, and `plots/` (`precip_6h_mm` written as `NA`, `acc` as `NaN`).
+This creates `<out_dir>/pangu/<run_id>/` with `metrics.csv`, `summary.json`, `forecast.nc`, `manifest.json`, and `plots/` (`precip_6h_mm` written as `NA`, `acc` as `NaN`).
