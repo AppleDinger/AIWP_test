@@ -45,6 +45,13 @@ Run inside Colab cells (prefix shell commands with `!`):
   --non-interactive
 ```
 
+### Download on Windows PC & Stream Directly to Google Drive (Multi-Account Safe)
+```powershell
+python common/transfer_to_drive.py
+# Or pass --delete-after-upload to remove local copies after verified Drive upload
+```
+Prompts per run for years, months, profile, CDS API key, and Google Drive auth (no credentials are cached to disk so multiple accounts can be used freely).
+
 ---
 
 ## Directory Layout
@@ -55,7 +62,7 @@ Run inside Colab cells (prefix shell commands with `!`):
   - [`download_weights.py`](colab/download_weights.py) — Downloads GraphCast checkpoints/stats, FourCastNet SFNO, Pangu ONNX, and optional 2-day demo
   - [`run_model.py`](colab/run_model.py) — Unified single-model runner (`graphcast`/`gc_topmodel`, `fourcastnet`, `pangu`) with CPU fallback
 - `common/` — Shared pipeline core:
-  - Independent dataset downloaders (`submit_cds_year.py`, `download_era5_yearly.py`, `download_common.py`, `track_era5.py`)
+  - Independent dataset downloaders & Drive transfer (`submit_cds_year.py`, `transfer_to_drive.py`, `download_era5_yearly.py`, `download_common.py`, `track_era5.py`)
   - Prerequisite & version-skew checks (`env_checks.py`), GRIB normalizer (`grib_normalizer.py`), `era5_loader.py`, `hourly_to_six_hourly.py`
   - Standardized CSV/NetCDF/Zarr writers (`metrics_io.py`)
   - Gated comparison & animation script (`compare_and_visualize.py`) and model adapters (`backends/`)

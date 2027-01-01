@@ -18,7 +18,7 @@ Before running commands, keep this mental model clear:
    - To run shell commands on the Colab cloud VM, put `!` in front of commands inside a notebook cell (e.g., `!nvidia-smi`, `!python colab/run_model.py ...`).
 3. **Why `google.colab.userdata` does NOT work in VS Code:**
    - Google Colab's Secrets sidebar (`userdata.get(...)`) relies on the Colab web browser bridge and times out under the VS Code Colab extension.
-   - Instead, set `os.environ["CDSAPI_KEY"]` via `getpass.getpass()`, pass `--cds-key`, or keep a `.cdsapirc` file in mounted Google Drive (`/content/drive/MyDrive/AIWP_data/.cdsapirc`).
+   - Instead, set `os.environ["CDSAPI_KEY"]` via `getpass.getpass()` or pass `--cds-key` per session (credentials are intentionally never cached to disk so you can switch across multiple CDS and Google Drive accounts freely).
 4. **Syncing local code edits to Colab:**
    - Because the Colab VM clones from GitHub (`colab_run` branch), push any local edits you make in VS Code on Windows (`git push origin colab_run`) and pull them in Step 2 of the notebook.
 
@@ -54,12 +54,16 @@ Before running commands, keep this mental model clear:
 | **A100 (Pro+)** | 40 / 80 GB | ~83 GB | All models including full 37-level `graphcast` (`--variant graphcast`, `0.25°`, 37L). |
 | **CPU Fallback** | — | ~12.7 GB | Automatic via `--device auto` (or `--device cpu`). Best with `graphcast --variant small --precision fp32` for smoke runs. |
 
-### Ephemeral `/content` Disk vs. Google Drive
+### Ephemeral `/content` Disk vs. Google Drive (Including Colab Pro + Large Drive)
 
-- **Ephemeral `/content` VM disk (~78–112 GB free):** Fast local SSD, resets when the Colab runtime disconnects/times out. Great for single-month experiments.
+- **Ephemeral `/content` VM disk (~78–112 GB free on standard VMs):** Fast local SSD, resets when the Colab runtime disconnects/times out.
 - **Google Drive (`/content/drive/MyDrive/AIWP_data`):** Survives Colab disconnects and syncs automatically to Windows if you run **Google Drive for Desktop**.
-  - **Warning:** Free Google Drive only gives **15 GB** total storage! Do **not** download multi-month 0.25° 37L ERA5 directly into a 15 GB Free Drive.
-  - Use Drive for **model outputs (`outputs/comparison`, `metrics.csv`, `plots/`)** and small caches, or upgrade Drive / use `/content/AIWP_data` for large GRIB downloads and copy only finished results to Drive.
+  - **Free 15 GB Drive:** Only store model outputs (`outputs/comparison`, `metrics.csv`, `plots/`) and small caches in Drive; download GRIBs to `/content/AIWP_data` and clean up per month.
+  - **Large Drive (e.g. 5 TB, ~80 GB/month 37-level GRIBs) on Colab Pro:**
+    - Read `--datasets-dir` directly from Google Drive (`/content/drive/MyDrive/...`) unless `df -h /content` shows `>130 GB` free.
+    - Toggle **High-RAM** when launching your **L4** / **A100** runtime (~53–83 GB RAM) so `cfgrib` GRIB header indexing + `xarray` + model weights stay well under RAM limits.
+    - **Save Compute Units:** Never leave an L4/A100 runtime open waiting on CDS downloads or weight caching—use `common/transfer_to_drive.py` on Windows or a **Free CPU** Colab runtime for downloads and `colab/download_weights.py`, and disconnect the GPU runtime as soon as inference finishes.
+    - **Cross-month `--days` check:** `--range 010124-210124 --days 10 --stride-days 10` verifies completely within month `01`, whereas `010124-310124 --days 10` also needs month `02` for truth on the Jan 31 init date.
 
 ---
 
@@ -84,18 +88,16 @@ drive.mount('/content/drive')  # Optional: omit if using ephemeral /content
 ```
 *(Use `--profile graphcast`, `--profile fourcastnet`, `--profile pangu`, or `--profile datasets` for faster single-model installs.)*
 
-### Step C — Configure Copernicus CDS API Key
-Get your 36-character UUID API key from [https://cds.climate.copernicus.eu/profile](https://cds.climate.copernicus.eu/profile), then run in a cell:
+### Step C — Configure Copernicus CDS API Key (Per-Session, Multi-Account Safe)
+Get your 36-character UUID API key from [https://cds.climate.copernicus.eu/profile](https://cds.climate.copernicus.eu/profile), then run in a cell (or omit and let `submit_cds_year.py` / `transfer_to_drive.py` prompt you per run):
 ```python
 import getpass, os
-from pathlib import Path
 
 key = getpass.getpass("CDS API key: ").strip()
 os.environ["CDSAPI_URL"] = "https://cds.climate.copernicus.eu/api"
 os.environ["CDSAPI_KEY"] = key
-(Path.home() / ".cdsapirc").write_text(f"url: https://cds.climate.copernicus.eu/api\nkey: {key}\n")
 ```
-*(Tip: copy `~/.cdsapirc` to `/content/drive/MyDrive/AIWP_data/.cdsapirc` if you mount Drive; `common/download_common.py` detects it automatically on future sessions.)*
+*(Keys are kept strictly in memory for the current session—nothing is written to `~/.cdsapirc` or Google Drive, so you can re-run or switch CDS accounts anytime.)*
 
 ### Step D — Download ERA5 Datasets (Targeted Months Recommended on Colab)
 ```bash
@@ -106,6 +108,16 @@ os.environ["CDSAPI_KEY"] = key
   --workers 6 --non-interactive
 ```
 - Uses **two-phase batch queueing** (submits all pending requests up front, then downloads in parallel and saves job IDs in `era5_pending_jobs.json` for safe resume).
+- **Stream Downloads Directly to Google Drive (Recommended on Windows PC with Multi-TB Drive):**
+  To download ERA5 months on your Windows PC and immediately upload each completed `.grib` file to Google Drive as soon as it finishes:
+  ```powershell
+  python common/transfer_to_drive.py
+  # Optional: remove local copy after verified upload to save local SSD space
+  # python common/transfer_to_drive.py --delete-after-upload
+  ```
+  - Prompts per run for **years**, **months**, **profile**, **CDS API key**, and **Google Drive auth** (`client_secrets.json`, Client ID + Secret, Bearer access token, Service Account JSON, or a local mounted Drive folder).
+  - Neither CDS API keys nor Google Drive OAuth tokens are cached to disk, so you can freely switch across multiple CDS and Google Drive accounts on every run.
+  - Automatically skips files already on Google Drive with matching byte size, resumes interrupted chunked uploads, and marks completed files `transferred=True` in `era5_tracking.json`.
 - To shrink hourly GRIBs ~6x on disk (while keeping hourly precipitation `tp`):
   ```bash
   !python common/hourly_to_six_hourly.py --dir /content/AIWP_data/datasets --in-place --keep-tp-hourly
@@ -123,7 +135,7 @@ os.environ["CDSAPI_KEY"] = key
 *(Add `--with-demo` if you also want the 2-day 1.0° ERA5 demo GRIBs in `outputs/gc_cache/era5_2day/`.)*
 
 ### Step F — Run One Model at a Time
-Run each model via `!python colab/run_model.py ...` so GPU VRAM is completely freed between models:
+Run each model via `!python colab/run_model.py ...` so GPU VRAM is completely freed between models, and pass the **entire evaluation `--range`** in one invocation per model so `cfgrib` only scans each monthly GRIB once (especially important when reading 80 GB GRIBs directly from Google Drive):
 
 ```bash
 # 1. GraphCast / gc_topmodel (0.25 deg 13L operational, bf16)
@@ -183,7 +195,7 @@ Run each model via `!python colab/run_model.py ...` so GPU VRAM is completely fr
 
 1. **`userdata.get()` hangs / times out in VS Code**
    - **Cause:** `google.colab.userdata` requires the browser Colab UI bridge, which is absent in VS Code.
-   - **Fix:** Use `os.environ["CDSAPI_KEY"]`, `getpass.getpass()`, `--cds-key`, or `/content/drive/MyDrive/AIWP_data/.cdsapirc`.
+   - **Fix:** Use `os.environ["CDSAPI_KEY"]`, `getpass.getpass()`, or `--cds-key`.
 
 2. **T4 GPU (16 GB) Out-of-Memory on GraphCast `operational` (`0.25°`)**
    - **Fix:** `colab/run_model.py` already sets `XLA_PYTHON_CLIENT_PREALLOCATE=false` and keeps `--batch-size 1`. Run models via `!python colab/run_model.py` (subprocess) rather than importing multiple frameworks into one Jupyter kernel. If T4 still OOMs, switch to `--variant small` (`1.0°`) or connect an **L4 (24 GB)** / **A100 (40 GB)** Colab runtime.

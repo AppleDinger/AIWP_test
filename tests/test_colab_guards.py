@@ -157,7 +157,7 @@ def test_pangu_onnx_recursive_resolution(tmp_path):
     assert _resolve_pangu_onnx(tmp_path / "pangu_cache", "pangu_weather_24.onnx") == target
 
 
-def test_drive_cdsapirc_fallback(tmp_path, monkeypatch):
+def test_cds_credentials_ignore_cached_files_and_do_not_persist(tmp_path, monkeypatch):
     fake_home = tmp_path / "home"
     fake_home.mkdir()
     monkeypatch.setenv("HOME", str(fake_home))
@@ -165,13 +165,18 @@ def test_drive_cdsapirc_fallback(tmp_path, monkeypatch):
     monkeypatch.delenv("CDSAPI_KEY", raising=False)
     monkeypatch.delenv("CDSAPI_URL", raising=False)
 
-    drive_rc = tmp_path / "drive_cdsapirc"
-    drive_rc.write_text("url: https://cds.climate.copernicus.eu/api\nkey: 00000000-0000-0000-0000-000000000000\n", encoding="utf-8")
-    monkeypatch.setenv("AIWP_CDSAPIRC", str(drive_rc))
+    # Even if ~/.cdsapirc exists on disk, ensure_cds_credentials must not reuse it
+    (fake_home / ".cdsapirc").write_text(
+        "url: https://cds.climate.copernicus.eu/api\nkey: 11111111-1111-1111-1111-111111111111\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(RuntimeError, match="Missing CDSAPI_KEY"):
+        ensure_cds_credentials(non_interactive=True)
 
-    ensure_cds_credentials(non_interactive=True)
-    assert (fake_home / ".cdsapirc").exists()
-    assert "00000000-0000-0000-0000-000000000000" in (fake_home / ".cdsapirc").read_text(encoding="utf-8")
+    # Explicit key sets os.environ in-memory without writing ~/.cdsapirc
+    ensure_cds_credentials(cds_key="00000000-0000-0000-0000-000000000000", non_interactive=True)
+    import os
+    assert os.environ["CDSAPI_KEY"] == "00000000-0000-0000-0000-000000000000"
 
 
 def test_tracking_confirmation_skips_or_redownloads(tmp_path, monkeypatch):

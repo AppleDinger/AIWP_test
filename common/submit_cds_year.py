@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Callable
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
@@ -289,6 +290,7 @@ def _download_submitted_task(
     remote: object | None,
     force: bool = False,
     pending_path: Path = PENDING_JOBS_FILE,
+    on_file_downloaded: Callable[[Path, tuple[int, str, str]], None] | None = None,
 ) -> Path:
     import cdsapi
 
@@ -300,6 +302,8 @@ def _download_submitted_task(
     if download_cds_grib(client, ds, req, dest, action_label="download", remote=remote):
         mark_downloaded(yr, m, kind)
         _clear_pending_job(dest, path=pending_path)
+        if on_file_downloaded is not None:
+            on_file_downloaded(dest, (yr, kind, m))
     return dest
 
 
@@ -314,6 +318,7 @@ def submit_downloads(
     force: bool = False,
     cds_key: str | None = None,
     non_interactive: bool = False,
+    on_file_downloaded: Callable[[Path, tuple[int, str, str]], None] | None = None,
 ) -> bool:
     ds_dir = datasets_dir or (ROOT_DIR / "datasets")
     cfg = DATA_PROFILES[profile]
@@ -374,7 +379,7 @@ def submit_downloads(
     errors: list[tuple[Path, Exception]] = []
     with ThreadPoolExecutor(max_workers=min(max_workers, len(submitted_pairs))) as pool:
         futs = {
-            pool.submit(_download_submitted_task, task, remote, force): task[2]
+            pool.submit(_download_submitted_task, task, remote, force, PENDING_JOBS_FILE, on_file_downloaded): task[2]
             for task, remote in submitted_pairs
         }
         for fut in as_completed(futs):
@@ -392,6 +397,68 @@ def submit_downloads(
     print("       Tip: If you later offload or archive datasets/ to Drive/backup, mark them with:")
     print("       python common/track_era5.py --mark-all-transferred")
     return True
+
+
+def resolve_download_plan(
+    datasets_dir: Path,
+    years_arg: str | None = None,
+    year_arg: int | None = None,
+    months_arg: str | None = None,
+    profile_arg: str | None = None,
+    workers: int = 6,
+    non_interactive: bool = False,
+    confirm_label: str = "Proceed with CDS download plan?",
+) -> tuple[list[int], list[str], str] | None:
+    """Resolve (years, months, profile) from CLI flags or interactive prompts."""
+    if years_arg is not None:
+        years = parse_years_spec(years_arg)
+    elif year_arg is not None:
+        years = [year_arg]
+    elif non_interactive:
+        years = list(DEFAULT_YEARS)
+    else:
+        print("\nCurrent global ERA5 status (disk + era5_tracking.json):")
+        print(_year_summary_lines(datasets_dir))
+        raw_years = prompt_text(
+            "\nYears to download ('all' for 2017-2026, range e.g. '2017-2020', or comma list)",
+            default="all",
+            validator=lambda s: (parse_years_spec(s), s)[1],
+        )
+        years = parse_years_spec(raw_years)
+
+    if months_arg is not None:
+        months = parse_months_spec(months_arg)
+    elif non_interactive:
+        months = list(ALL_MONTHS)
+    else:
+        raw_months = prompt_text(
+            "Months to download ('all' for 01-12, range e.g. '01-06', or comma list)",
+            default="all",
+            validator=lambda s: (parse_months_spec(s), s)[1],
+        )
+        months = parse_months_spec(raw_months)
+
+    profile = profile_arg
+    if profile is None:
+        if non_interactive:
+            profile = "all"
+        else:
+            profile = prompt_choice(
+                "Select global ERA5 variable/level profile:",
+                [(k, v["description"]) for k, v in DATA_PROFILES.items()],
+                default_key="all",
+            )
+
+    if not non_interactive:
+        print(
+            f"\n[plan] global ERA5 | profile={profile} | years={years[0]}..{years[-1]} ({len(years)}y) | "
+            f"months={months} | datasets_dir={datasets_dir} | workers={workers}"
+        )
+        if not prompt_confirm(confirm_label, default=True):
+            print("Cancelled.")
+            return None
+
+    return years, months, profile
 
 
 def main() -> int:
@@ -417,53 +484,18 @@ def main() -> int:
     args = parser.parse_args()
 
     datasets_dir = args.datasets_dir
-    if args.years is not None:
-        years = parse_years_spec(args.years)
-    elif args.year is not None:
-        years = [args.year]
-    elif args.non_interactive:
-        years = list(DEFAULT_YEARS)
-    else:
-        print("\nCurrent global ERA5 status (disk + era5_tracking.json):")
-        print(_year_summary_lines(datasets_dir))
-        raw_years = prompt_text(
-            "\nYears to download ('all' for 2017-2026, range e.g. '2017-2020', or comma list)",
-            default="all",
-            validator=lambda s: (parse_years_spec(s), s)[1],
-        )
-        years = parse_years_spec(raw_years)
-
-    if args.months is not None:
-        months = parse_months_spec(args.months)
-    elif args.non_interactive:
-        months = list(ALL_MONTHS)
-    else:
-        raw_months = prompt_text(
-            "Months to download ('all' for 01-12, range e.g. '01-06', or comma list)",
-            default="all",
-            validator=lambda s: (parse_months_spec(s), s)[1],
-        )
-        months = parse_months_spec(raw_months)
-
-    profile = args.profile
-    if profile is None:
-        if args.non_interactive:
-            profile = "all"
-        else:
-            profile = prompt_choice(
-                "Select global ERA5 variable/level profile:",
-                [(k, v["description"]) for k, v in DATA_PROFILES.items()],
-                default_key="all",
-            )
-
-    if not args.non_interactive:
-        print(
-            f"\n[plan] global ERA5 | profile={profile} | years={years[0]}..{years[-1]} ({len(years)}y) | "
-            f"months={months} | datasets_dir={datasets_dir} | workers={args.workers}"
-        )
-        if not prompt_confirm("Proceed with CDS download plan?", default=True):
-            print("Cancelled.")
-            return 0
+    plan = resolve_download_plan(
+        datasets_dir=datasets_dir,
+        years_arg=args.years,
+        year_arg=args.year,
+        months_arg=args.months,
+        profile_arg=args.profile,
+        workers=args.workers,
+        non_interactive=args.non_interactive,
+    )
+    if plan is None:
+        return 0
+    years, months, profile = plan
 
     ok = submit_downloads(
         years=years,

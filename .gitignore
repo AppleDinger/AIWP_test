@@ -11,6 +11,8 @@ logs/
 *.mp4
 *.gif
 .env
+client_secrets*.json
+*gdrive*token*.json
 __pycache__/
 .venv/
 .pytest_cache/
