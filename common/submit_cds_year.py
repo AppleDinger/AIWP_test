@@ -135,6 +135,7 @@ def collect_tasks_with_tracking(
     ignore_tracking: bool = False,
     force: bool = False,
     non_interactive: bool = False,
+    yes: bool = False,
 ) -> list[TaskItem]:
     """Build download tasks, confirming with user before skipping missing files marked downloaded/transferred."""
     cfg = DATA_PROFILES[profile]
@@ -208,9 +209,9 @@ def collect_tasks_with_tracking(
         if len(tracked_missing) > 10:
             print(f"  ... and {len(tracked_missing) - 10} more.")
 
-        if non_interactive or not sys.stdin.isatty():
+        if non_interactive or yes or not sys.stdin.isatty():
             print(
-                "[tracking] Non-interactive mode: skipping tracked/transferred files. "
+                "[tracking] Auto-skipping tracked/transferred files. "
                 "(Pass --ignore-tracking if those datasets were lost and need re-downloading.)"
             )
         else:
@@ -320,6 +321,7 @@ def submit_downloads(
     force: bool = False,
     cds_key: str | None = None,
     non_interactive: bool = False,
+    yes: bool = False,
     on_file_downloaded: Callable[[Path, tuple[int, str, str]], None] | None = None,
 ) -> bool:
     ds_dir = datasets_dir or (ROOT_DIR / "datasets")
@@ -332,6 +334,7 @@ def submit_downloads(
         ignore_tracking=ignore_tracking,
         force=force,
         non_interactive=non_interactive,
+        yes=yes,
     )
 
     if not tasks:
@@ -409,6 +412,7 @@ def resolve_download_plan(
     profile_arg: str | None = None,
     workers: int = 6,
     non_interactive: bool = False,
+    yes: bool = False,
     confirm_label: str = "Proceed with CDS download plan?",
 ) -> tuple[list[int], list[str], str] | None:
     """Resolve (years, months, profile) from CLI flags or interactive prompts."""
@@ -451,7 +455,7 @@ def resolve_download_plan(
                 default_key="all",
             )
 
-    if not non_interactive:
+    if not non_interactive and not yes:
         print(
             f"\n[plan] global ERA5 | profile={profile} | years={years[0]}..{years[-1]} ({len(years)}y) | "
             f"months={months} | datasets_dir={datasets_dir} | workers={workers}"
@@ -482,6 +486,7 @@ def main() -> int:
     parser.add_argument("--force", action="store_true", help="Overwrite existing GRIB files")
     parser.add_argument("--workers", type=int, default=6, help="Concurrent download workers (default: 6)")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompts while allowing token/key prompts")
     parser.add_argument("--non-interactive", action="store_true", help="Never prompt; use defaults or fail on missing key")
     args = parser.parse_args()
 
@@ -494,6 +499,7 @@ def main() -> int:
         profile_arg=args.profile,
         workers=args.workers,
         non_interactive=args.non_interactive,
+        yes=args.yes,
     )
     if plan is None:
         return 0
@@ -510,6 +516,7 @@ def main() -> int:
         force=args.force,
         cds_key=args.cds_key,
         non_interactive=args.non_interactive,
+        yes=args.yes,
     )
     return 0 if ok else 1
 

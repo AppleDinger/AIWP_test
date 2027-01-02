@@ -570,7 +570,20 @@ def download_cds_grib(
     monitor = threading.Thread(target=_progress_monitor, daemon=True)
     monitor.start()
     try:
-        download_fn(str(part))
+        max_attempts = 3
+        for attempt in range(1, max_attempts + 1):
+            try:
+                download_fn(str(part))
+                break
+            except Exception as exc:
+                if attempt >= max_attempts:
+                    raise
+                backoff = min(30, 5 * attempt)
+                print(
+                    f"[retry] {dest.name} | transient download error ({exc}); retrying in {backoff}s ({attempt}/{max_attempts})...",
+                    flush=True,
+                )
+                time.sleep(backoff)
     finally:
         stop_evt.set()
         monitor.join(timeout=1.0)

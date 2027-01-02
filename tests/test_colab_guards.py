@@ -311,3 +311,35 @@ def test_download_cds_grib_wait_and_byte_progress(tmp_path, capsys, monkeypatch)
     assert "[downloading] era5_single_2017_12.grib |" in out
     assert "MB/s | ETA " in out
     assert "[stage:downloaded] era5_single_2017_12.grib | 100.0%" in out
+
+
+def test_download_cds_grib_retries_transient_error(tmp_path, capsys, monkeypatch):
+    import time as time_mod
+    from common.download_common import download_cds_grib
+
+    monkeypatch.setattr(time_mod, "sleep", lambda *_: None)
+    attempts = {"count": 0}
+
+    class _FlakyResults:
+        content_length = 4
+
+        def download(self, target: str) -> str:
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise TimeoutError("transient CDS socket read timeout")
+            Path(target).write_bytes(b"GRIB")
+            return target
+
+    class _FakeRemote:
+        results_ready = True
+        last_status = "successful"
+
+        def get_results(self):
+            return _FlakyResults()
+
+    dest = tmp_path / "era5_pressure_2017_12.grib"
+    ok = download_cds_grib(None, "reanalysis-era5-pressure-levels", {}, dest, remote=_FakeRemote(), progress_interval=1.0)
+    assert ok
+    assert attempts["count"] == 2
+    assert dest.read_bytes() == b"GRIB"
+    assert "[retry] era5_pressure_2017_12.grib | transient download error" in capsys.readouterr().out

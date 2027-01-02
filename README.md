@@ -16,25 +16,24 @@ Run inside Colab cells (prefix shell commands with `!`). See [`COLAB_INSTRUCTION
 
 ```bash
 # --- PHASE 1: Free CPU Runtime (Download Datasets First, 0 GPU Units) ---
-# 1. Mount Google Drive in VS Code (`Ctrl+Shift+P` -> "Colab: Mount Google Drive to Server...",
-#    or run `from google.colab import drive; drive.mount('/content/drive')`)
 !git clone -b colab_run --single-branch https://github.com/AppleDinger/AIWP_test.git /content/AIWP_test
 %cd /content/AIWP_test
 
-# 2. Install lightweight dataset downloader (~5 sec, no ML deps yet) & set session CDS key
-!python colab/setup_colab.py --profile datasets --drive-dir /content/drive/MyDrive/AIWP_data
+# 1. Install lightweight dataset downloader (~5 sec, no ML deps yet) & set session CDS key
+!python /content/AIWP_test/colab/setup_colab.py --profile datasets --drive-dir /content/AIWP_data
 # (Set os.environ["CDSAPI_URL"] / os.environ["CDSAPI_KEY"] via getpass)
 
-# 3. Download ERA5 straight into mounted Google Drive
-!python common/submit_cds_year.py --years 2017 --months 12 --profile all --datasets-dir /content/drive/MyDrive/AIWP_data/datasets --workers 2 --non-interactive
+# 2A. Download & stream straight to ANY 5 TB Google Drive account via ya29 token (--sequential saves /content SSD):
+!python /content/AIWP_test/common/transfer_to_drive.py --years 2017 --months 12 --profile all --datasets-dir /content/AIWP_data/datasets --workers 1 --upload-workers 1 --sequential --delete-after-upload --yes
+# (Or 2B: if VS Code Colab is signed into your 5 TB Drive & mounted at /content/drive, use submit_cds_year.py --workers 1)
 
-# --- PHASE 2: GPU Runtime (Re-Mount Drive, Setup ML, Run Inference) ---
-# 4. Switch VS Code kernel to GPU (T4/L4/A100), re-mount Drive, clone repo, then setup ML & weights:
-!python colab/setup_colab.py --profile all --drive-dir /content/drive/MyDrive/AIWP_data
-!python colab/download_weights.py --profile all --variant operational --cache-root /content/drive/MyDrive/AIWP_data/outputs --non-interactive
+# --- PHASE 2: GPU Runtime (Mount 5 TB Drive / Shortcut, Setup ML, Run Inference) ---
+# 3. Switch VS Code kernel to GPU (T4/L4/A100), mount Drive, clone repo, then setup ML & weights:
+!python /content/AIWP_test/colab/setup_colab.py --profile all --drive-dir /content/drive/MyDrive/AIWP_data
+!python /content/AIWP_test/colab/download_weights.py --profile all --variant operational --cache-root /content/drive/MyDrive/AIWP_data/outputs --non-interactive
 
-# 5. Run one model at a time (e.g. GraphCast operational)
-!python colab/run_model.py \
+# 4. Run one model at a time (e.g. GraphCast operational)
+!python /content/AIWP_test/colab/run_model.py \
   --model graphcast --variant operational \
   --range 011217-211217 --init-hour 00 --days 10 --stride-days 10 \
   --datasets-dir /content/drive/MyDrive/AIWP_data/datasets \
@@ -42,8 +41,8 @@ Run inside Colab cells (prefix shell commands with `!`). See [`COLAB_INSTRUCTION
   --out-dir /content/drive/MyDrive/AIWP_data/outputs \
   --non-interactive
 
-# 6. Run gated 3-model comparison & animations (after running all 3 models)
-!python common/compare_and_visualize.py \
+# 5. Run gated 3-model comparison & animations (after running all 3 models)
+!python /content/AIWP_test/common/compare_and_visualize.py \
   --models graphcast,fourcastnet,pangu \
   --range 011217-211217 --init-hour 00 --days 10 --stride-days 10 \
   --out-dir /content/drive/MyDrive/AIWP_data/outputs \

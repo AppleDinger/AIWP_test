@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 import getpass
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -79,8 +80,11 @@ def _print_oauth_playground_help() -> None:
 
 
 def prompt_drive_token(reason: str = "Enter Google Drive OAuth Access Token (ya29...)") -> str:
-    """Prompt securely for a Google Drive OAuth 2.0 access token via terminal."""
-    raw = getpass.getpass(f"{reason}: ")
+    """Prompt for a Google Drive OAuth 2.0 access token via terminal or Jupyter/Colab stdin."""
+    if sys.stdin.isatty():
+        raw = getpass.getpass(f"{reason}: ")
+    else:
+        raw = input(f"{reason}: ")
     return normalize_drive_token(raw)
 
 
@@ -170,7 +174,7 @@ class GoogleDriveUploader:
         print(f"[drive] Authenticated as: {name} <{email}>")
         return user
 
-    def _get_or_create_folder(self, name: str, parent_id: str) -> str:
+    def _find_folder_id(self, name: str, parent_id: str) -> Optional[str]:
         cache_key = (parent_id, name)
         if cache_key in self._folder_cache:
             return self._folder_cache[cache_key]
@@ -190,7 +194,14 @@ class GoogleDriveUploader:
             fid = files[0]["id"]
             self._folder_cache[cache_key] = fid
             return fid
+        return None
 
+    def _get_or_create_folder(self, name: str, parent_id: str) -> str:
+        existing_id = self._find_folder_id(name, parent_id)
+        if existing_id is not None:
+            return existing_id
+
+        cache_key = (parent_id, name)
         create_resp = self._request(
             "POST",
             DRIVE_FILES_URL,
@@ -205,6 +216,32 @@ class GoogleDriveUploader:
         fid = create_resp.json()["id"]
         self._folder_cache[cache_key] = fid
         return fid
+
+    def has_remote_file(self, rel_path: Path) -> Optional[dict[str, Any]]:
+        """Read-only lookup checks if `<drive_root>/<rel_path>` already exists on Drive without creating folders."""
+        with self._folder_lock:
+            cur_id = self._target_root_id
+            if cur_id is None:
+                cur_id = self.root_folder_id or "root"
+                if self.root_folder_id is None and self.drive_folder:
+                    for part in [p for p in self.drive_folder.split("/") if p]:
+                        cur_id = self._find_folder_id(part, cur_id)
+                        if cur_id is None:
+                            return None
+                self._target_root_id = cur_id
+
+            parent_id = cur_id
+            rel_parent = rel_path.parent.as_posix()
+            if rel_parent != ".":
+                for part in [p for p in rel_parent.replace("\\", "/").split("/") if p and p != "."]:
+                    parent_id = self._find_folder_id(part, parent_id)
+                    if parent_id is None:
+                        return None
+
+        meta = self.find_existing_file(rel_path.name, parent_id)
+        if meta and int(meta.get("size") or 0) > 0:
+            return meta
+        return None
 
     def ensure_folder_path(self, rel_dir: str) -> str:
         """Resolve or create nested Drive folders under target root and return leaf folder ID."""
@@ -381,14 +418,15 @@ class GoogleDriveUploader:
 
 
 def resolve_drive_uploader(args: argparse.Namespace) -> GoogleDriveUploader:
-    """Resolve Google Drive access token strictly for this run (no cached credentials)."""
-    raw_token = args.drive_token
-    interactive = (not args.non_interactive) and sys.stdin.isatty()
+    """Resolve Google Drive access token strictly for this session (CLI/env/prompt, zero disk cache)."""
+    raw_token = args.drive_token or os.environ.get("GOOGLE_DRIVE_TOKEN", "").strip() or None
+    yes_mode = bool(getattr(args, "yes", False))
+    interactive = (not args.non_interactive) and (sys.stdin.isatty() or yes_mode)
 
     if not raw_token:
-        if not interactive:
+        if args.non_interactive or (not sys.stdin.isatty() and not yes_mode):
             raise RuntimeError(
-                "Missing Google Drive access token in non-interactive mode. Pass --drive-token <ya29...>."
+                "Missing Google Drive access token in non-interactive mode. Pass --drive-token <ya29...> or set os.environ['GOOGLE_DRIVE_TOKEN']."
             )
         _print_oauth_playground_help()
         raw_token = prompt_drive_token("Paste Google Drive OAuth Access Token (ya29...)")
@@ -396,13 +434,13 @@ def resolve_drive_uploader(args: argparse.Namespace) -> GoogleDriveUploader:
     token = normalize_drive_token(raw_token)
     folder = args.drive_folder or (
         "AIWP_data/datasets"
-        if not interactive
+        if (not sys.stdin.isatty() or yes_mode or args.non_interactive)
         else prompt_text("Target Google Drive folder path", default="AIWP_data/datasets")
     )
 
     refresh_cb = (
         (lambda: prompt_drive_token("\n[auth] Google Drive token expired (401). Paste a fresh Access Token (ya29...) to resume"))
-        if interactive
+        if (not args.non_interactive)
         else None
     )
     uploader = GoogleDriveUploader(
@@ -449,6 +487,38 @@ def find_existing_untransferred_files(
     return pending
 
 
+def _expected_rel_entries(years: list[int], months: list[str], profile: str) -> list[tuple[Path, tuple[int, str, str]]]:
+    cfg = DATA_PROFILES[profile]
+    entries: list[tuple[Path, tuple[int, str, str]]] = []
+    if cfg["include_static"]:
+        entries.append((Path("era5_static_025.grib"), (2017, "static", "01")))
+    for y in years:
+        y_str = str(y)
+        for m in months:
+            entries.append((Path("single_levels") / y_str / f"era5_single_{y}_{m}.grib", (y, "single", m)))
+            entries.append((Path("pressure_levels") / y_str / f"era5_pressure_{y}_{m}.grib", (y, "pressure", m)))
+    return entries
+
+
+def sync_existing_remote_to_tracking(
+    uploader: GoogleDriveUploader,
+    years: list[int],
+    months: list[str],
+    profile: str,
+) -> int:
+    """Check Drive for already-uploaded target files so restarted Colab VMs skip re-downloading them."""
+    marked = 0
+    for rel_path, (yr, kind, m) in _expected_rel_entries(years, months, profile):
+        if get_tracking_status(yr, m, kind)[1]:
+            continue
+        meta = uploader.has_remote_file(rel_path)
+        if meta is not None:
+            mark_transferred(yr, m, kind)
+            marked += 1
+            print(f"[drive:resume] Already on Google Drive, skipping CDS download: {rel_path.name} ({format_bytes(int(meta['size']))})", flush=True)
+    return marked
+
+
 def run_download_and_transfer(
     years: list[int],
     months: list[str],
@@ -462,11 +532,16 @@ def run_download_and_transfer(
     cds_key: str | None = None,
     delete_after_upload: bool = False,
     upload_existing: bool = True,
+    sequential: bool = False,
     dry_run: bool = False,
     non_interactive: bool = False,
+    yes: bool = False,
     download_fn: Callable[..., bool] = submit_downloads,
 ) -> bool:
     """Download ERA5 GRIBs and immediately upload each completed file to Google Drive."""
+    if uploader is not None and not dry_run and not force and not ignore_tracking:
+        sync_existing_remote_to_tracking(uploader, years, months, profile)
+
     existing_local = (
         find_existing_untransferred_files(
             datasets_dir,
@@ -528,14 +603,17 @@ def run_download_and_transfer(
                 if rpath in queued_paths:
                     return
                 queued_paths.add(rpath)
-                upload_futures.append((local_path, upload_pool.submit(_upload_one, local_path, meta)))
+                fut = upload_pool.submit(_upload_one, local_path, meta)
+                upload_futures.append((local_path, fut))
+            if sequential:
+                fut.result()
 
         if existing_local:
             print(f"\n[drive] Queueing {len(existing_local)} locally downloaded untransferred file(s)...")
             for p, meta in existing_local:
                 enqueue_upload(p, meta)
 
-        dl_ok = download_fn(
+        dl_kwargs = dict(
             years=years,
             months=months,
             profile=profile,
@@ -548,6 +626,9 @@ def run_download_and_transfer(
             non_interactive=non_interactive,
             on_file_downloaded=enqueue_upload,
         )
+        if yes:
+            dl_kwargs["yes"] = True
+        dl_ok = download_fn(**dl_kwargs)
 
         upload_errors: list[tuple[Path, Exception]] = []
         if upload_futures:
@@ -585,10 +666,12 @@ def main() -> int:
     parser.add_argument("--upload-workers", type=int, default=2, help="Concurrent Drive upload workers (default: 2)")
     parser.add_argument("--chunk-mb", type=int, default=16, help="Drive resumable upload chunk size in MB (default: 16)")
     parser.add_argument("--delete-after-upload", action="store_true", help="Delete local GRIB copy after verified Drive upload")
+    parser.add_argument("--sequential", action="store_true", help="Upload and clean up each downloaded file before starting next download (saves Colab disk)")
     parser.add_argument("--no-upload-existing", action="store_true", help="Only upload files downloaded in this run")
     parser.add_argument("--ignore-tracking", action="store_true")
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompts while allowing token/key prompts")
     parser.add_argument("--non-interactive", action="store_true")
     args = parser.parse_args()
 
@@ -600,6 +683,7 @@ def main() -> int:
         profile_arg=args.profile,
         workers=args.workers,
         non_interactive=args.non_interactive,
+        yes=args.yes,
         confirm_label="Proceed with CDS download + Google Drive transfer?",
     )
     if plan is None:
@@ -607,7 +691,7 @@ def main() -> int:
     years, months, profile = plan
 
     delete_after_upload = args.delete_after_upload
-    if not args.non_interactive and not delete_after_upload and not args.dry_run:
+    if not args.non_interactive and not args.yes and not delete_after_upload and not args.dry_run:
         delete_after_upload = prompt_confirm(
             "Delete each local GRIB copy after verified upload to Google Drive (saves local disk)?",
             default=False,
@@ -632,8 +716,10 @@ def main() -> int:
         cds_key=args.cds_key,
         delete_after_upload=delete_after_upload,
         upload_existing=not args.no_upload_existing,
+        sequential=args.sequential,
         dry_run=args.dry_run,
         non_interactive=args.non_interactive,
+        yes=args.yes,
     )
     return 0 if ok else 1
 

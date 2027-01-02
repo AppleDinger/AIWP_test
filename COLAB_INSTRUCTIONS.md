@@ -16,23 +16,17 @@
    - When you open [`colab/AIWP_Colab_Runner.ipynb`](colab/AIWP_Colab_Runner.ipynb) in VS Code and pick **Select Kernel → Colab**, every notebook cell runs on **Google's cloud Linux VM** (`/content`), **not** on your Windows PC.
    - VS Code's bottom Terminal panel still runs **Windows PowerShell** on your local PC. Put `!` in front of shell commands inside notebook cells (`!nvidia-smi`, `!python ...`) to run them on Colab.
 
-2. **How Google Drive Mounting Works in VS Code (`drive.mount`):**
+2. **How Google Drive Mounting Works in VS Code (`drive.mount`) — Same Account Only:**
    - A fresh Colab VM starts with an empty temporary `/content` folder that gets wiped when the session stops.
-   - To attach your **5 TB Google Drive** inside the Colab Linux VM (as **`/content/drive/MyDrive/`**), choose **either** method:
-     - **Option A (VS Code Command Palette — most reliable in VS Code):** Press `Ctrl+Shift+P` -> run **`Colab: Mount Google Drive to Server...`** (or click Mount Drive in the VS Code Colab panel) and approve Google sign-in in your browser. *(Use this if a notebook cell with `drive.mount` ever hangs or fails to pop up the OAuth window in VS Code.)*
-     - **Option B (Inside Cell 1):** Run:
-       ```python
-       from google.colab import drive
-       drive.mount('/content/drive')
-       ```
-       Approve the Google sign-in/permission popup when prompted.
-   - Once mounted, your Google Drive is just a regular Linux folder at **`/content/drive/MyDrive/`** (for example `/content/drive/MyDrive/AIWP_data/datasets`).
-   - **No `ya29...` token is needed** when mounting inside Colab—Google sign-in handles Drive authentication automatically for that Google account.
-   - **Switching runtimes (CPU → GPU, or next day):** Every time Colab creates a new VM, `/content/drive` starts unmounted again. Your saved data is **still safe in Google Drive**—just re-mount (`/content/drive`) in Step 1 of the new GPU session and everything reappears immediately.
+   - `drive.mount('/content/drive')` piggybacks on Colab's own OAuth session and **only mounts the Drive belonging to the exact Google account currently signed into VS Code Colab** (no `ya29...` token is needed, and Google blocks selecting a different account inside `drive.mount`).
+   - To attach that signed-in account's Drive at **`/content/drive/MyDrive/`**: press `Ctrl+Shift+P` -> **`Colab: Mount Google Drive to Server...`** (or run `drive.mount('/content/drive')` in Cell 1).
+   - **Want to switch which Google account VS Code Colab uses?** Run `Ctrl+Shift+P` -> **`Colab: Sign Out`**, reconnect the kernel, and sign in with your **5 TB Google account**.
+   - **Switching runtimes (CPU → GPU, or next day):** Every time Colab creates a new VM, `/content/drive` starts unmounted again. Re-mount `/content/drive` in Step 1 of the new GPU session and your files reappear immediately.
 
-3. **Two Ways to Put Data Into Google Drive (Pick One):**
-   - **Method 1 — Download inside Colab directly to mounted Drive (Best for slow home upload):** Mount Drive (`/content/drive`) on a **free CPU** Colab runtime and run `common/submit_cds_year.py --datasets-dir /content/drive/MyDrive/AIWP_data/datasets`. Uses Colab's datacenter bandwidth and **no `ya29...` token**.
-   - **Method 2 — Upload existing local GRIBs from Windows PC, OR upload to a *different* Google Drive account:** Run `common/transfer_to_drive.py` in Windows PowerShell (or Colab). Only this standalone script asks for a `ya29...` OAuth Playground access token.
+3. **Two Ways to Put Data Into Your 5 TB Google Drive (Pick One):**
+   - **Method 1 — Different Google account for 5 TB Drive (`STREAM_TO_SEPARATE_DRIVE = True`, Default in Notebook):** Keep `USE_GOOGLE_DRIVE = False` in Step 1 and run `common/transfer_to_drive.py --workers 1 --upload-workers 1 --sequential --delete-after-upload --yes` in Colab. Uses a `ya29...` OAuth Playground token for your **5 TB account** (regardless of which Google account runs Colab!), streams 1 file at a time in 16 MB resumable API chunks, deletes `/content` temp files right after upload (avoiding DriveFS 112 GB cache limits), and auto-skips files already on Drive after a restart.
+   - **Method 2 — Colab itself IS signed into your 5 TB Google account (`USE_GOOGLE_DRIVE = True`):** Mount `/content/drive` and run `/content/AIWP_test/common/submit_cds_year.py --datasets-dir /content/drive/MyDrive/AIWP_data/datasets --workers 1 --yes` (no `ya29...` token needed; keep `--workers 1` so DriveFS does not buffer two huge GRIBs at once).
+   - **Method 3 — Upload existing local GRIBs from Windows PC:** Run `python common/transfer_to_drive.py` in Windows PowerShell with your `ya29...` token.
 
 4. **Why `google.colab.userdata` does NOT work in VS Code:**
    - Colab's Secrets sidebar relies on the browser web UI bridge and times out under the VS Code extension. Use `getpass.getpass()`, `os.environ["CDSAPI_KEY"]`, or `--cds-key` per session instead (nothing is cached to disk, so switching CDS accounts is effortless).
@@ -95,25 +89,28 @@ os.environ["CDSAPI_KEY"] = key
 ```
 *(Not saved to disk—re-run this cell anytime to switch to another CDS account.)*
 
-### Step 4 — Download ERA5 Datasets Straight Into Mounted Google Drive
-Download **1–2 months at a time** with `--workers 2` so Google Drive FUSE stays stable on large ~65 GB pressure files. The downloader shows live stages (`[stage:submitted]`, `[stage:accepted]`, `[downloading] % | MB/s | ETA`, `[stage:downloaded]`):
+### Step 4 — Download ERA5 Datasets & Save to Your 5 TB Google Drive
+Use `/content/AIWP_test/...` absolute script paths (safe even if a cell restarts cleanly from `/content`):
 
-```bash
-!python common/submit_cds_year.py \
-  --years 2017 --months 12 --profile all \
-  --datasets-dir /content/drive/MyDrive/AIWP_data/datasets \
-  --workers 2 --non-interactive
-```
-
-- **Two-phase batch queueing:** Submits all requests up front, saves job IDs in `era5_pending_jobs.json`, and skips completed `.grib` files automatically if interrupted and re-run.
-- **Alternative — Upload from Windows PC or Transfer to a *Different* Google Drive Account:**
-  If you already have GRIBs on Windows (fast upload) or want to stream downloads into a different Google Drive account without `drive.mount`, run on Windows or Colab:
-  ```powershell
-  python common/transfer_to_drive.py
-  # Optional: delete local copy after verified upload (`--delete-after-upload`)
+- **Option A — Separate 5 TB Google Drive Account (`STREAM_TO_SEPARATE_DRIVE = True`, Recommended):**
+  Stages **1 file at a time** on `/content/AIWP_data/datasets` (~15 GB single, then ~65 GB pressure), streams in 16 MB resumable API chunks to any Google Drive account you authorize via `ya29...` token, deletes the local copy immediately (`--sequential --delete-after-upload`), and skips files already present on Drive when resumed:
+  ```bash
+  !python /content/AIWP_test/common/transfer_to_drive.py \
+    --years 2017 --months 12 --profile all \
+    --datasets-dir /content/AIWP_data/datasets \
+    --drive-folder AIWP_data/datasets \
+    --workers 1 --upload-workers 1 --sequential --delete-after-upload --yes
   ```
-  Prompts for years, months, profile, CDS key, and a single Google Drive OAuth Access Token (`ya29...` from [OAuth Playground](https://developers.google.com/oauthplayground/), `Drive API v3` → `https://www.googleapis.com/auth/drive`), refreshing via prompt on 1h expiry without losing byte progress.
-- **Sync `era5_tracking.json` with disk anytime:**
+- **Option B — Same 5 TB Account Mounted at `/content/drive` (`USE_GOOGLE_DRIVE = True`):**
+  Download **1 month at a time** with `--workers 1` so DriveFS does not exhaust Colab's ~112 GB root disk cache:
+  ```bash
+  !python /content/AIWP_test/common/submit_cds_year.py \
+    --years 2017 --months 12 --profile all \
+    --datasets-dir /content/drive/MyDrive/AIWP_data/datasets \
+    --workers 1 --yes
+  ```
+  - **Two-phase batch queueing:** Submits requests up front, retries transient download drops automatically, and skips completed/already-uploaded files on re-run.
+- **Sync `era5_tracking.json` with disk anytime (Windows or Colab):**
   ```powershell
   python common/track_era5.py --sync
   python common/track_era5.py --sync --exact --datasets-dir D:\era5_datasets
@@ -230,14 +227,20 @@ for p in sorted(Path('/content/drive/MyDrive/AIWP_data/outputs/comparison').rglo
 
 ## 6. Troubleshooting (Colab + VS Code Extension)
 
-1. **Drive files seem "gone" after switching CPU → GPU**
+1. **`python3: can't open file '/content/common/submit_cds_year.py': [Errno 2] No such file or directory`**
+   - **Cause:** A kernel restart or Colab timeout reset Jupyter's working directory to `/content` while the repository lives in `/content/AIWP_test` (or recycled the VM).
+   - **Fix:** Updated notebook Steps 3–11 auto-clone `/content/AIWP_test` if missing, `os.chdir("/content/AIWP_test")`, and invoke `/content/AIWP_test/...` explicitly. If running commands manually, always pass `/content/AIWP_test/common/...`.
+2. **Download stops mid-run / Drive disk shows `112.6 GB` or `15 GB` limit**
+   - **Cause:** Colab disconnects idle/sleeping runtimes, OR writing parallel 65 GB pressure files via `/content/drive` DriveFS fills Colab's 112 GB local disk cache / hits a Free 15 GB non-5TB Drive account quota.
+   - **Fix:** Set `USE_GOOGLE_DRIVE = False` + `STREAM_TO_SEPARATE_DRIVE = True` (`common/transfer_to_drive.py --workers 1 --upload-workers 1 --sequential --delete-after-upload --yes`). On restart, it automatically checks Google Drive and skips files already uploaded!
+3. **Drive files seem "gone" after switching CPU → GPU**
    - **Cause:** Switching runtimes creates a new Colab VM where `/content/drive` is unmounted again.
-   - **Fix:** Re-run `from google.colab import drive; drive.mount('/content/drive')`—all files on `/content/drive/MyDrive/...` reappear immediately.
-2. **`userdata.get()` hangs / times out in VS Code**
+   - **Fix:** Re-run `from google.colab import drive; drive.mount('/content/drive')` (and ensure you are signed into the account holding or shortcutting `AIWP_data`)—all files on `/content/drive/MyDrive/...` reappear immediately.
+4. **`userdata.get()` hangs / times out in VS Code**
    - **Fix:** Never use `google.colab.userdata` in VS Code; use `getpass.getpass()`, `os.environ["CDSAPI_KEY"]`, or `--cds-key`.
-3. **T4 Free (16 GB VRAM / ~12.7 GB RAM) OOM**
+5. **T4 Free (16 GB VRAM / ~12.7 GB RAM) OOM**
    - **Fix:** Use `--variant small` (`1.0°`) for GraphCast on Free T4, or upgrade to **Colab Pro L4/A100 + High-RAM** for 80 GB/month `0.25°` GRIBs.
-4. **`cfgrib` / `eccodes` or `xarray` version error**
-   - **Fix:** Re-run `!python colab/setup_colab.py --profile all` (pins `xarray<=2026.2.0` and installs `libeccodes0`).
-5. **CDS ERA5 processing lag (3–5 days)**
+6. **`cfgrib` / `eccodes` or `xarray` version error**
+   - **Fix:** Re-run `!python /content/AIWP_test/colab/setup_colab.py --profile all` (pins `xarray<=2026.2.0` and installs `libeccodes0`).
+7. **CDS ERA5 processing lag (3–5 days)**
    - **Fix:** Avoid requesting the most recent 5 days; completed `.grib` files are automatically skipped on re-run.

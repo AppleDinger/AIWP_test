@@ -266,6 +266,7 @@ def test_token_normalization_and_no_disk_cache(tmp_path, monkeypatch):
     fake_home.mkdir()
     monkeypatch.setenv("HOME", str(fake_home))
     monkeypatch.setenv("USERPROFILE", str(fake_home))
+    monkeypatch.delenv("GOOGLE_DRIVE_TOKEN", raising=False)
     (fake_home / ".aiwp_gdrive_token.json").write_text('{"token": "stale"}', encoding="utf-8")
 
     args = types.SimpleNamespace(
@@ -273,10 +274,17 @@ def test_token_normalization_and_no_disk_cache(tmp_path, monkeypatch):
         drive_folder=None,
         drive_folder_id=None,
         chunk_mb=16,
+        yes=False,
         non_interactive=True,
     )
     with pytest.raises(RuntimeError, match="Missing Google Drive access token"):
         ttd.resolve_drive_uploader(args)
+
+    monkeypatch.setenv("GOOGLE_DRIVE_TOKEN", "ya29.session_env_tok")
+    monkeypatch.setattr(ttd.GoogleDriveUploader, "verify_auth", lambda self: {"emailAddress": "tester@example.com"})
+    uploader = ttd.resolve_drive_uploader(args)
+    assert uploader._token == "ya29.session_env_tok"
+    assert uploader._token_refresh_fn is None  # non_interactive disables prompts
 
 
 def test_reset_tracking_and_ignore_tracking_upload_existing(tmp_path, monkeypatch):
@@ -308,3 +316,79 @@ def test_reset_tracking_and_ignore_tracking_upload_existing(tmp_path, monkeypatc
     s_file.unlink()
     exact = trk.sync_from_datasets(datasets_dir=ds_dir, path=tfile, prune_missing=True, clear_missing_transferred=True)
     assert exact == {}
+
+
+def test_remote_drive_precheck_skips_cds_download_and_sequential_deletes(tmp_path, monkeypatch):
+    datasets_dir = tmp_path / "datasets"
+    tfile = tmp_path / "era5_tracking.json"
+    pending_file = tmp_path / "era5_pending_jobs.json"
+    req_log = tmp_path / "era5_requested_years.json"
+
+    monkeypatch.setattr(trk, "TRACKING_FILE", tfile)
+    monkeypatch.setattr(scy, "PENDING_JOBS_FILE", pending_file)
+    monkeypatch.setattr(scy, "REQUESTED_LOG", req_log)
+    monkeypatch.setattr(scy, "mark_downloaded", lambda y, m, k: trk.mark_downloaded(y, m, k, path=tfile))
+    monkeypatch.setattr(scy, "get_tracking_status", lambda y, m, k: trk.get_tracking_status(y, m, k, path=tfile))
+    monkeypatch.setattr(scy, "sync_from_datasets", lambda d: {})
+    monkeypatch.setattr(ttd, "mark_transferred", lambda y, m, k: trk.mark_transferred(y, m, k, path=tfile))
+    monkeypatch.setattr(ttd, "get_tracking_status", lambda y, m, k: trk.get_tracking_status(y, m, k, path=tfile))
+    monkeypatch.setattr(scy, "ensure_cdsapi", lambda: None)
+    monkeypatch.setattr(scy, "ensure_cds_credentials", lambda **kw: None)
+    monkeypatch.setattr(scy.socket, "getaddrinfo", lambda *a, **kw: [])
+
+    fake_sess = _FakeDriveSession(valid_token="tok-1")
+    # Simulate a wiped Colab VM where single-level GRIB is already in Google Drive (not tracked locally)
+    fake_sess.folders[("root", "AIWP_data")] = "f-aiwp"
+    fake_sess.folders[("f-aiwp", "datasets")] = "f-ds"
+    fake_sess.folders[("f-ds", "single_levels")] = "f-sl"
+    fake_sess.folders[("f-sl", "2017")] = "f-sl-17"
+    fake_sess.files[("f-sl-17", "era5_single_2017_01.grib")] = {
+        "id": "existing-single",
+        "name": "era5_single_2017_01.grib",
+        "size": "1234",
+    }
+
+    submitted_datasets: list[str] = []
+
+    class _FakeRemote:
+        def __init__(self, req_id: str):
+            self.request_id = req_id
+            self.status = "accepted"
+
+        def download(self, target: str) -> str:
+            Path(target).write_bytes(b"PRESSURE_DATA")
+            return target
+
+    class _FakeCDSClient:
+        def __init__(self, wait_until_complete=True, quiet=False):
+            self.client = types.SimpleNamespace(get_remote=lambda rid: (_ for _ in ()).throw(KeyError(rid)))
+
+        def retrieve(self, dataset: str, request: dict):
+            submitted_datasets.append(dataset)
+            return _FakeRemote("job-p")
+
+    monkeypatch.setitem(sys.modules, "cdsapi", types.SimpleNamespace(Client=_FakeCDSClient))
+
+    uploader = ttd.GoogleDriveUploader(
+        token="tok-1",
+        drive_folder="AIWP_data/datasets",
+        chunk_bytes=256 * 1024,
+        session=fake_sess,
+    )
+    ok = ttd.run_download_and_transfer(
+        years=[2017],
+        months=["01"],
+        profile="pangu",
+        datasets_dir=datasets_dir,
+        uploader=uploader,
+        download_workers=1,
+        upload_workers=1,
+        delete_after_upload=True,
+        sequential=True,
+        non_interactive=True,
+    )
+    assert ok
+    assert submitted_datasets == ["reanalysis-era5-pressure-levels"]
+    assert not (datasets_dir / "pressure_levels" / "2017" / "era5_pressure_2017_01.grib").exists()
+    assert trk.get_tracking_status(2017, "01", "single", path=tfile) == (False, True)
+    assert trk.get_tracking_status(2017, "01", "pressure", path=tfile) == (True, True)
