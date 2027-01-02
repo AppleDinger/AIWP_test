@@ -33,7 +33,30 @@
 
 ---
 
-## 2. One-Time Windows 11 VS Code Setup
+## 2. How to Get Your 2 Credentials (Step-by-Step Guide for First-Time Users)
+
+Neither credential is saved to disk, so multiple users or accounts can share the notebook cleanly.
+
+### A. Copernicus CDS API Key (`36-character UUID` — Required for ERA5 Downloads)
+1. Open **[https://cds.climate.copernicus.eu/profile](https://cds.climate.copernicus.eu/profile)** and sign in (or register for a free ECMWF/CDS account).
+2. Open any ERA5 dataset page on CDS (e.g., *ERA5 hourly data on single levels from 1940 to present*) → **Download** tab → scroll to **Terms of use** and click **Accept** (required once per account, otherwise CDS rejects requests).
+3. On your **Profile** page, copy **only** the 36-character UUID key:
+   - **Correct example:** `12345678-1234-5678-9abc-123456789abc`
+   - **Do NOT include** any `uid:` prefix.
+
+### B. Google Drive OAuth Access Token (`ya29...` — Required Only When Saving to a Different 5 TB Drive Account)
+1. Open **[https://developers.google.com/oauthplayground/](https://developers.google.com/oauthplayground/)**.
+2. In **Step 1 (Select & authorize APIs)** on the left: scroll down → expand **`Drive API v3`** → check **`https://www.googleapis.com/auth/drive`** → click the blue **`Authorize APIs`** button.
+3. Sign into the **Google account that owns your destination Drive** (e.g., your 5 TB account) → click **Allow / Continue**.
+4. In **Step 2 (Exchange authorization code for tokens)** on the left: click the blue **`Exchange authorization code for tokens`** button.
+5. Copy the **`Access token`** box:
+   - **Correct example:** `ya29.a0AfH6SM...` (always starts with **`ya29.`**)
+   - **Do NOT copy** a read-only Google API key (`AIza...`).
+6. **1-hour token expiry tip:** Keep the OAuth Playground browser tab open. If a large download/upload spans >1 hour, `transfer_to_drive.py` pauses cleanly at the exact chunk and asks for a new token—simply click **`Refresh access token`** in Step 2 of that tab, copy the new `ya29...` string, and paste it to resume with zero lost progress.
+
+---
+
+## 3. One-Time Windows 11 VS Code & Desktop GUI Setup
 
 1. Install **VS Code** on Windows 11.
 2. Open Extensions (`Ctrl+Shift+X`) and install **Google Colab** (`Google.colab`) and **Jupyter** (`ms-toolsai.jupyter`).
@@ -43,11 +66,12 @@
    cd AIWP_test
    code .
    ```
-4. Open [`colab/AIWP_Colab_Runner.ipynb`](colab/AIWP_Colab_Runner.ipynb) in VS Code.
+4. Open [`colab/AIWP_Colab_Runner.ipynb`](colab/AIWP_Colab_Runner.ipynb) in VS Code (or open it in **Colab Web** directly to interact with dropdowns/checkboxes via `@param` forms).
+   - **Desktop GUI dropdowns on Windows/macOS/Linux:** Running `python common/transfer_to_drive.py`, `python common/submit_cds_year.py`, `python colab/download_weights.py`, `python colab/run_model.py`, or `python common/compare_and_visualize.py` interactively on Desktop (or passing `--gui`) opens a native Tkinter form with dropdowns, folder pickers, and clickable credential links!
 
 ---
 
-## 3. PHASE 1 — Download & Store ERA5 Datasets First (Free CPU Runtime, 0 GPU Units)
+## 4. PHASE 1 — Download & Store ERA5 Datasets First (Free CPU Runtime, 0 GPU Units)
 
 Do all ERA5 downloading and Google Drive storage **before** starting a GPU runtime so you never burn paid GPU Compute Units while waiting on Copernicus CDS.
 
@@ -120,7 +144,7 @@ Use `/content/AIWP_test/...` absolute script paths (safe even if a cell restarts
 
 ---
 
-## 4. PHASE 2 — Model Setup & Inference (GPU Runtime)
+## 5. PHASE 2 — Model Setup & Inference (GPU Runtime)
 
 Once your ERA5 datasets are safely stored in `/content/drive/MyDrive/AIWP_data/datasets`:
 
@@ -214,7 +238,7 @@ for p in sorted(Path('/content/drive/MyDrive/AIWP_data/outputs/comparison').rglo
 
 ---
 
-## 5. Colab GPU Tier Reference
+## 6. Colab GPU Tier Reference
 
 | Colab GPU | VRAM | System RAM (typical) | Recommended Models & Settings |
 | :--- | :--- | :--- | :--- |
@@ -225,7 +249,7 @@ for p in sorted(Path('/content/drive/MyDrive/AIWP_data/outputs/comparison').rglo
 
 ---
 
-## 6. Troubleshooting (Colab + VS Code Extension)
+## 7. Troubleshooting (Colab + VS Code Extension)
 
 1. **`python3: can't open file '/content/common/submit_cds_year.py': [Errno 2] No such file or directory`**
    - **Cause:** A kernel restart or Colab timeout reset Jupyter's working directory to `/content` while the repository lives in `/content/AIWP_test` (or recycled the VM).

@@ -26,6 +26,7 @@ from common.download_common import (
     prompt_confirm,
     prompt_text,
 )
+from common.gui_prompts import FormField, GuiUnavailableError, can_use_gui, prompt_gui_form
 
 VARIANT_TO_SUBPATH = {
     "small": FALLBACK_MODELS[0],
@@ -189,8 +190,39 @@ def main() -> int:
     parser.add_argument("--with-demo", action="store_true", help="Also fetch 2-day 1.0-deg ERA5 CDS demo")
     parser.add_argument("--cds-key", type=str, default=None, help="36-char CDS API key (only needed with --with-demo)")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--gui", action="store_true", help="Open desktop Tkinter GUI selector (dropdowns)")
+    parser.add_argument("--no-gui", action="store_true", help="Force terminal prompts instead of GUI")
     parser.add_argument("--non-interactive", action="store_true")
     args = parser.parse_args()
+
+    if not args.non_interactive and can_use_gui(force_gui=args.gui, no_gui=args.no_gui) and (args.gui or args.profile is None):
+        try:
+            picked = prompt_gui_form(
+                title="AIWP_test — Download Model Checkpoints & Normalization Stats",
+                instructions="Choose which model weights and GraphCast resolution variant to cache.",
+                fields=[
+                    FormField("profile", "Weight Bundle", "combo", default=args.profile or "all",
+                              options=["all", "graphcast", "fourcastnet", "pangu"], readonly_combo=True,
+                              help_text="'all' downloads GraphCast + FourCastNet + Pangu checkpoints (Default: all)"),
+                    FormField("variant", "GraphCast Variant", "combo", default=args.variant or "operational",
+                              options=["operational", "small", "graphcast", "all"], readonly_combo=True,
+                              help_text="'operational' (0.25d 13L Pro), 'small' (1.0d 13L Free T4), 'graphcast' (0.25d 37L A100)"),
+                    FormField("cache_root", "Cache Root Folder", "dir", default=str(args.cache_root),
+                              help_text="Folder to save checkpoints/stats (Default: ./outputs)"),
+                    FormField("with_demo", "Also download tiny 2-day 1.0-deg CDS demo GRIBs", "bool", default=args.with_demo),
+                ],
+                submit_label="Download Weights",
+            )
+            if picked is None:
+                print("Cancelled.")
+                return 0
+            args.profile = picked["profile"] or "all"
+            args.variant = picked["variant"] or "operational"
+            if picked["cache_root"]:
+                args.cache_root = Path(picked["cache_root"])
+            args.with_demo = bool(picked["with_demo"])
+        except GuiUnavailableError:
+            pass
 
     profile = args.profile
     if profile is None:

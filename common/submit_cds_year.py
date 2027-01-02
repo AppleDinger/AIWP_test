@@ -46,6 +46,7 @@ from common.download_common import (
     warn_if_cds_lag_applies,
 )
 from common.env_checks import is_colab
+from common.gui_prompts import FormField, GuiUnavailableError, LinkButton, can_use_gui, prompt_gui_form
 from common.track_era5 import (
     get_tracking_status,
     mark_downloaded,
@@ -426,8 +427,8 @@ def resolve_download_plan(
         print("\nCurrent global ERA5 status (disk + era5_tracking.json):")
         print(_year_summary_lines(datasets_dir))
         raw_years = prompt_text(
-            "\nYears to download ('all' for 2017-2026, range e.g. '2017-2020', or comma list)",
-            default="all",
+            "\nWhich YEARS to download? Enter single year ('2017'), range ('2017-2020'), list ('2017,2024'), or 'all' (2017-2026)",
+            default="2017",
             validator=lambda s: (parse_years_spec(s), s)[1],
         )
         years = parse_years_spec(raw_years)
@@ -438,8 +439,8 @@ def resolve_download_plan(
         months = list(ALL_MONTHS)
     else:
         raw_months = prompt_text(
-            "Months to download ('all' for 01-12, range e.g. '01-06', or comma list)",
-            default="all",
+            "Which MONTHS to download? Enter '12' (Dec), range ('01-03'), list ('01,07'), or 'all' (01-12)",
+            default="12",
             validator=lambda s: (parse_months_spec(s), s)[1],
         )
         months = parse_months_spec(raw_months)
@@ -487,8 +488,51 @@ def main() -> int:
     parser.add_argument("--workers", type=int, default=6, help="Concurrent download workers (default: 6)")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompts while allowing token/key prompts")
+    parser.add_argument("--gui", action="store_true", help="Open desktop Tkinter GUI selector (with dropdowns)")
+    parser.add_argument("--no-gui", action="store_true", help="Force terminal text prompts instead of GUI")
     parser.add_argument("--non-interactive", action="store_true", help="Never prompt; use defaults or fail on missing key")
     args = parser.parse_args()
+
+    missing_core = args.years is None and args.year is None and args.months is None and args.profile is None
+    if not args.non_interactive and not args.yes and can_use_gui(force_gui=args.gui, no_gui=args.no_gui) and (args.gui or missing_core):
+        try:
+            picked = prompt_gui_form(
+                title="AIWP_test — Download Global ERA5 Datasets (Copernicus CDS)",
+                instructions=(
+                    "Select which ERA5 years, months, and model profile to download, choose a local destination folder, "
+                    "and paste your 36-character Copernicus CDS API Key (not saved to disk)."
+                ),
+                links=[LinkButton("Open CDS Profile (Get API Key)", "https://cds.climate.copernicus.eu/profile")],
+                fields=[
+                    FormField("years", "Years", "combo", default=args.years or (str(args.year) if args.year else "2017"),
+                              options=["2017", "2018", "2019", "2020", "2021", "2022", "2023", "2024", "2025", "2026", "all"],
+                              help_text="Example: '2017', '2017-2020', or 'all' (Default: 2017)"),
+                    FormField("months", "Months", "combo", default=args.months or "12",
+                              options=["12", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "01-03", "all"],
+                              help_text="Example: '12' (Dec), '01-03', or 'all' (Default: 12)"),
+                    FormField("profile", "Data Profile", "combo", default=args.profile or "all",
+                              options=list(DATA_PROFILES.keys()), readonly_combo=True,
+                              help_text="'all' downloads superset for GraphCast + FourCastNet + Pangu (Default: all)"),
+                    FormField("datasets_dir", "Datasets Folder", "dir", default=str(args.datasets_dir),
+                              help_text="Local directory to save GRIBs (Default: ./datasets)"),
+                    FormField("cds_key", "CDS API Key (36-char UUID)", "secret", default=args.cds_key or os.environ.get("CDSAPI_KEY", ""),
+                              help_text="Paste 36-char UUID without 'uid:' (Example: 12345678-1234-5678-9abc-123456789abc)"),
+                ],
+                submit_label="Start Download",
+            )
+            if picked is None:
+                print("Cancelled.")
+                return 0
+            args.years = picked["years"] or "2017"
+            args.months = picked["months"] or "12"
+            args.profile = picked["profile"] or "all"
+            if picked["datasets_dir"]:
+                args.datasets_dir = Path(picked["datasets_dir"])
+            if picked["cds_key"]:
+                args.cds_key = picked["cds_key"]
+            args.yes = True
+        except GuiUnavailableError:
+            pass
 
     datasets_dir = args.datasets_dir
     plan = resolve_download_plan(

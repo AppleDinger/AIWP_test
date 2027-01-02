@@ -343,3 +343,63 @@ def test_download_cds_grib_retries_transient_error(tmp_path, capsys, monkeypatch
     assert attempts["count"] == 2
     assert dest.read_bytes() == b"GRIB"
     assert "[retry] era5_pressure_2017_12.grib | transient download error" in capsys.readouterr().out
+
+
+def test_gui_prompts_headless_guard_and_transfer_gui_wiring(monkeypatch, tmp_path):
+    import types
+    from common.gui_prompts import FormField, GuiUnavailableError, can_use_gui, prompt_gui_form
+    import common.transfer_to_drive as ttd
+
+    monkeypatch.setenv("AIWP_NO_GUI", "1")
+    assert can_use_gui(force_gui=True) is False
+    monkeypatch.delenv("AIWP_NO_GUI", raising=False)
+    assert can_use_gui(force_gui=False, no_gui=True) is False
+
+    # Even if tkinter import fails, prompt_gui_form raises GuiUnavailableError cleanly
+    monkeypatch.setitem(sys.modules, "tkinter", None)
+    with pytest.raises(GuiUnavailableError):
+        prompt_gui_form("Test", [FormField("x", "X", "entry", default="1")])
+
+    # Mock GUI returning selections into transfer_to_drive.main() dry-run
+    datasets_dir = tmp_path / "datasets"
+    datasets_dir.mkdir()
+    captured = {}
+
+    def _fake_gui_form(**kwargs):
+        captured["title"] = kwargs["title"]
+        captured["links"] = [b.label for b in (kwargs.get("links") or [])]
+        return {
+            "years": "2017",
+            "months": "12",
+            "profile": "pangu",
+            "datasets_dir": str(datasets_dir),
+            "cds_key": "",
+            "drive_token": "",
+            "drive_folder": "AIWP_data/datasets",
+            "sequential": True,
+            "delete_after_upload": False,
+        }
+
+    called = {}
+    monkeypatch.setattr(ttd, "can_use_gui", lambda force_gui=False, no_gui=False: True)
+    monkeypatch.setattr(ttd, "prompt_gui_form", _fake_gui_form)
+    monkeypatch.setattr(
+        ttd,
+        "run_download_and_transfer",
+        lambda **kw: called.update(kw) or True,
+    )
+    monkeypatch.setattr(ttd, "ensure_cdsapi", lambda: None)
+    monkeypatch.setattr(ttd, "ensure_cds_credentials", lambda **kw: None)
+    monkeypatch.setattr(
+        ttd,
+        "resolve_drive_uploader",
+        lambda args: types.SimpleNamespace(verify_auth=lambda: {}),
+    )
+    monkeypatch.setattr(sys, "argv", ["transfer_to_drive.py", "--gui"])
+    rc = ttd.main()
+    assert rc == 0
+    assert called["years"] == [2017]
+    assert called["months"] == ["12"]
+    assert called["profile"] == "pangu"
+    assert called["sequential"] is True
+    assert len(captured["links"]) == 2

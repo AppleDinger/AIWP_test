@@ -37,6 +37,7 @@ from common.download_common import (
     prompt_text,
     resolve_single_grib,
 )
+from common.gui_prompts import FormField, GuiUnavailableError, LinkButton, can_use_gui, prompt_gui_form
 from common.submit_cds_year import resolve_download_plan, submit_downloads
 from common.track_era5 import get_tracking_status, mark_transferred
 
@@ -72,14 +73,19 @@ def normalize_drive_token(raw: str) -> str:
 
 
 def _print_oauth_playground_help() -> None:
-    print("\n=== Google Drive Token (1-Step Copy-Paste, Multi-Account Safe) ===")
-    print("  1. Open: https://developers.google.com/oauthplayground/")
-    print("  2. In Step 1, expand 'Drive API v3', select 'https://www.googleapis.com/auth/drive', click 'Authorize APIs'")
-    print("  3. Sign into whichever Google Drive account you want for this run")
-    print("  4. In Step 2, click 'Exchange authorization code for tokens' and copy the 'Access token' (ya29...)")
+    print("\n=== How to Get Your Google Drive Access Token (ya29..., ~20 seconds, Zero Caching) ===")
+    print("  1. Open in your browser : https://developers.google.com/oauthplayground/")
+    print("  2. Left panel (Step 1)  : Expand 'Drive API v3' -> check 'https://www.googleapis.com/auth/drive'")
+    print("                            -> click the blue 'Authorize APIs' button")
+    print("  3. Google Sign-In       : Sign into whichever Google Drive account holds your destination Drive -> Allow")
+    print("  4. Left panel (Step 2)  : Click blue 'Exchange authorization code for tokens' button")
+    print("  5. Copy 'Access token'  : Starts with 'ya29.' (Example: ya29.a0AfH6SM... — do NOT copy 'AIza...')")
+    print("  Tip: Keep that browser tab open! If a run takes >1 hour, click 'Refresh access token' in Step 2 to get a new ya29 token.")
 
 
-def prompt_drive_token(reason: str = "Enter Google Drive OAuth Access Token (ya29...)") -> str:
+def prompt_drive_token(
+    reason: str = "Paste Google Drive OAuth Access Token starting with 'ya29.' (Example: ya29.a0AfH6SM...)",
+) -> str:
     """Prompt for a Google Drive OAuth 2.0 access token via terminal or Jupyter/Colab stdin."""
     if sys.stdin.isatty():
         raw = getpass.getpass(f"{reason}: ")
@@ -429,13 +435,16 @@ def resolve_drive_uploader(args: argparse.Namespace) -> GoogleDriveUploader:
                 "Missing Google Drive access token in non-interactive mode. Pass --drive-token <ya29...> or set os.environ['GOOGLE_DRIVE_TOKEN']."
             )
         _print_oauth_playground_help()
-        raw_token = prompt_drive_token("Paste Google Drive OAuth Access Token (ya29...)")
+        raw_token = prompt_drive_token("Paste Google Drive OAuth Access Token starting with 'ya29.' (Example: ya29.a0AfH6SM...)")
 
     token = normalize_drive_token(raw_token)
     folder = args.drive_folder or (
         "AIWP_data/datasets"
         if (not sys.stdin.isatty() or yes_mode or args.non_interactive)
-        else prompt_text("Target Google Drive folder path", default="AIWP_data/datasets")
+        else prompt_text(
+            "Target Google Drive folder path inside My Drive (Example: AIWP_data/datasets)",
+            default="AIWP_data/datasets",
+        )
     )
 
     refresh_cb = (
@@ -672,8 +681,70 @@ def main() -> int:
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("-y", "--yes", action="store_true", help="Skip confirmation prompts while allowing token/key prompts")
+    parser.add_argument("--gui", action="store_true", help="Open desktop Tkinter GUI selector (dropdowns + clickable token links)")
+    parser.add_argument("--no-gui", action="store_true", help="Force terminal text prompts instead of GUI")
     parser.add_argument("--non-interactive", action="store_true")
     args = parser.parse_args()
+
+    missing_core = args.years is None and args.year is None and args.months is None and args.profile is None
+    if not args.non_interactive and not args.yes and not args.dry_run and can_use_gui(force_gui=args.gui, no_gui=args.no_gui) and (args.gui or missing_core):
+        try:
+            picked = prompt_gui_form(
+                title="AIWP_test — Download & Transfer ERA5 to Google Drive",
+                instructions=(
+                    "1. Click 'Open CDS Profile' -> copy 36-char UUID key (accept ERA5 Terms of Use once).\n"
+                    "2. Click 'Open OAuth Playground' -> Step 1: Drive API v3 -> check https://www.googleapis.com/auth/drive -> Authorize APIs "
+                    "-> sign into destination 5 TB Drive account -> Step 2: Exchange authorization code for tokens -> copy Access token (ya29...).\n"
+                    "3. Pick Years, Months, Profile from dropdowns and click Start."
+                ),
+                links=[
+                    LinkButton("Open CDS Profile (Get CDS Key)", "https://cds.climate.copernicus.eu/profile"),
+                    LinkButton("Open OAuth Playground (Get ya29 Token)", "https://developers.google.com/oauthplayground/"),
+                ],
+                fields=[
+                    FormField("years", "Years", "combo", default=args.years or (str(args.year) if args.year else "2017"),
+                              options=["2017", "2018", "2019", "2020", "2021", "2022", "2023", "2024", "2025", "2026", "all"],
+                              help_text="Example: '2017', '2017-2020', or 'all' (Default: 2017)"),
+                    FormField("months", "Months", "combo", default=args.months or "12",
+                              options=["12", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "01-03", "all"],
+                              help_text="Example: '12' (Dec), '01-03', or 'all' (Default: 12)"),
+                    FormField("profile", "Data Profile", "combo", default=args.profile or "all",
+                              options=list(DATA_PROFILES.keys()), readonly_combo=True,
+                              help_text="'all' downloads complete superset for GraphCast + FourCastNet + Pangu (Default: all)"),
+                    FormField("datasets_dir", "Local Datasets / Staging Dir", "dir", default=str(args.datasets_dir),
+                              help_text="Folder containing or staging local GRIBs (Example: D:\\era5_datasets or ./datasets)"),
+                    FormField("cds_key", "CDS API Key (36-char UUID)", "secret", default=args.cds_key or os.environ.get("CDSAPI_KEY", ""),
+                              help_text="Paste 36-char UUID without 'uid:' (Example: 12345678-1234-5678-9abc-123456789abc)"),
+                    FormField("drive_token", "Google Drive Token (ya29...)", "secret",
+                              default=args.drive_token or os.environ.get("GOOGLE_DRIVE_TOKEN", ""),
+                              help_text="Paste OAuth Access Token starting with 'ya29.' (Example: ya29.a0AfH6SM...; refreshes cleanly after 1h)"),
+                    FormField("drive_folder", "Target Drive Folder", "entry", default=args.drive_folder or "AIWP_data/datasets",
+                              help_text="Folder inside target Google Drive My Drive (Default: AIWP_data/datasets)"),
+                    FormField("sequential", "Sequential upload & delete before next download (saves disk)", "bool",
+                              default=args.sequential or True),
+                    FormField("delete_after_upload", "Delete local GRIB copy after verified Drive upload", "bool",
+                              default=args.delete_after_upload),
+                ],
+                submit_label="Start Download & Drive Transfer",
+            )
+            if picked is None:
+                print("Cancelled.")
+                return 0
+            args.years = picked["years"] or "2017"
+            args.months = picked["months"] or "12"
+            args.profile = picked["profile"] or "all"
+            if picked["datasets_dir"]:
+                args.datasets_dir = Path(picked["datasets_dir"])
+            if picked["cds_key"]:
+                args.cds_key = picked["cds_key"]
+            if picked["drive_token"]:
+                args.drive_token = picked["drive_token"]
+            args.drive_folder = picked["drive_folder"] or "AIWP_data/datasets"
+            args.sequential = bool(picked["sequential"])
+            args.delete_after_upload = bool(picked["delete_after_upload"])
+            args.yes = True
+        except GuiUnavailableError:
+            pass
 
     plan = resolve_download_plan(
         datasets_dir=args.datasets_dir,

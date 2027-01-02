@@ -49,16 +49,23 @@ Run inside Colab cells (prefix shell commands with `!`). See [`COLAB_INSTRUCTION
   --non-interactive
 ```
 
-### Download on Windows PC & Stream Directly to Google Drive (Multi-Account Safe)
+### Download on Desktop GUI / Windows PC & Stream Directly to Google Drive (Multi-Account Safe)
 ```powershell
+# Interactive GUI mode (opens desktop Tkinter form with dropdowns + clickable token links):
+python common/transfer_to_drive.py --gui
+
+# CLI mode (or pass --delete-after-upload to remove local copies after verified Drive upload):
 python common/transfer_to_drive.py
-# Or pass --delete-after-upload to remove local copies after verified Drive upload
 
 # Sync era5_tracking.json with datasets/ on disk (or pass --exact / --datasets-dir <path>):
 python common/track_era5.py --sync
 python common/track_era5.py --sync --exact --datasets-dir D:\era5_datasets
 ```
-Prompts per run for years, months, profile, CDS API key, and a Google Drive OAuth Access Token (`ya29...` from `https://developers.google.com/oauthplayground/` — no credentials are cached to disk so multiple accounts can be used freely).
+**Getting credentials (~1 min, zero disk caching):**
+1. **CDS API Key (36-char UUID):** Sign in at `https://cds.climate.copernicus.eu/profile`, accept ERA5 **Terms of use** on any dataset Download tab once, and copy ONLY the UUID key (no `uid:` prefix).
+2. **Google Drive Token (`ya29...`):** Open `https://developers.google.com/oauthplayground/` -> **Step 1**: expand `Drive API v3` -> check `https://www.googleapis.com/auth/drive` -> click **`Authorize APIs`** -> sign into destination Drive account -> **Step 2**: click **`Exchange authorization code for tokens`** -> copy **`Access token`** (`ya29...`). *(Click **`Refresh access token`** if >1h passes.)*
+
+*(Colab Form dropdowns are built into [`colab/AIWP_Colab_Runner.ipynb`](colab/AIWP_Colab_Runner.ipynb), and `--gui` works on Desktop for `transfer_to_drive.py`, `submit_cds_year.py`, `download_weights.py`, `run_model.py`, `track_era5.py`, and `compare_and_visualize.py`.)*
 
 ---
 

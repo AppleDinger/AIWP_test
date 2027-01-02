@@ -8,14 +8,20 @@ Step-by-step Proof of Concept (POC) instructions for:
 
 ---
 
-## Part 1 — Get a Google Drive Token in 20 Seconds (No Project Setup)
+## Part 1 — Get Both Credentials in 1 Minute (No Project Setup, Zero Disk Caching)
 
+### A. Google Drive OAuth Access Token (`ya29...`)
 1. Open [Google OAuth 2.0 Playground](https://developers.google.com/oauthplayground/).
-2. In **Step 1 (Select & authorize APIs)**, expand **Drive API v3**, check **`https://www.googleapis.com/auth/drive`**, and click **Authorize APIs**.
-3. Sign into whichever Google Drive account you want for this upload (works with any number of Google accounts).
-4. In **Step 2 (Exchange authorization code for tokens)**, click **Exchange authorization code for tokens** and copy the **Access token** (`ya29...`).
+2. In **Step 1 (Select & authorize APIs)** on the left: expand **`Drive API v3`**, check **`https://www.googleapis.com/auth/drive`**, and click the blue **`Authorize APIs`** button.
+3. Sign into whichever **Google Drive account** holds your target storage (e.g., your 5 TB account) → click **Allow / Continue**.
+4. In **Step 2 (Exchange authorization code for tokens)** on the left: click the blue **`Exchange authorization code for tokens`** button.
+5. Copy the **`Access token`** box (must start with **`ya29.`**, example: `ya29.a0AfH6SM...` — do **not** copy an `AIza...` key).
 
-*(Tokens expire after ~60 minutes; if a large upload spans >1 hour, `transfer_to_drive.py` automatically pauses and prompts you to paste a fresh token—then resumes from the exact byte offset without losing progress.)*
+*(Keep the OAuth Playground tab open! Tokens expire after ~60 minutes; if a large upload spans >1 hour, `transfer_to_drive.py` pauses cleanly and prompts for a new token—click **Refresh access token** in Step 2 and paste the new `ya29...` token to resume from the exact byte offset.)*
+
+### B. Copernicus CDS API Key (`36-character UUID`)
+1. Sign in at [https://cds.climate.copernicus.eu/profile](https://cds.climate.copernicus.eu/profile) and accept the **Terms of Use** on an ERA5 dataset **Download** tab once.
+2. Copy **only** the 36-char UUID key (example: `12345678-1234-5678-9abc-123456789abc`, **no** `uid:` prefix).
 
 ---
 
@@ -39,7 +45,10 @@ Then upload **1 month** first (example below uses **December 2017**; adjust `--y
 # 1. Dry-run preview (makes no changes)
 .\.venv\Scripts\python.exe common/transfer_to_drive.py --years 2017 --months 12 --profile all --dry-run
 
-# 2. Interactive upload (prompts for CDS key if downloading missing files, Drive token ya29..., and Drive folder)
+# 2. GUI mode (opens desktop Tkinter form with dropdowns + clickable token links)
+# .\.venv\Scripts\python.exe common/transfer_to_drive.py --gui
+
+# 3. Interactive CLI upload (prompts with defaults/examples for CDS key, Drive token ya29..., and Drive folder)
 .\.venv\Scripts\python.exe common/transfer_to_drive.py --years 2017 --months 12 --profile all
 # Add `--ignore-tracking` if uploading to a fresh Google Drive account when tracking already marked files transferred
 ```

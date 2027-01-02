@@ -255,7 +255,7 @@ def prompt_text(
     validator: Callable[[str], str] | None = None,
 ) -> str:
     """Prompt on terminal with default in [brackets] and retry on invalid input."""
-    suffix = f" [{default}]" if default is not None else ""
+    suffix = f" [default: {default} | press Enter to accept]" if default is not None else ""
     while True:
         raw = input(f"{prompt}{suffix}: ").strip()
         val = raw if raw else (default or "")
@@ -286,7 +286,7 @@ def prompt_choice(
 
     key_map = {key.lower(): key for key, _ in options}
     while True:
-        raw = input(f"Select [1-{len(options)} or name] [{default_idx}]: ").strip()
+        raw = input(f"Select [1-{len(options)} or exact name] [default: {default_idx} ({default_key}) | Enter]: ").strip()
         if not raw:
             return default_key
         if raw.isdigit():
@@ -380,9 +380,12 @@ def ensure_cds_credentials(cds_key: str | None = None, non_interactive: bool = F
             "Missing CDSAPI_KEY in non-interactive mode. Pass --cds-key <KEY> or set os.environ['CDSAPI_KEY'] for this session."
         )
 
-    key = getpass.getpass(
-        "Enter your 36-character CDS API key for this run (from https://cds.climate.copernicus.eu/profile): "
-    ).strip()
+    print("\n=== Copernicus CDS API Key (Session-Only, Never Cached to Disk) ===")
+    print("  1. Sign in (or register) at: https://cds.climate.copernicus.eu/profile")
+    print("  2. Visit an ERA5 dataset page -> Download tab -> accept 'Terms of Use' (once per account)")
+    print("  3. Copy ONLY your 36-char UUID key (Example: 12345678-1234-5678-9abc-123456789abc — NO 'uid:' prefix)")
+    prompt_msg = "Paste 36-char CDS API Key (input hidden): "
+    key = (getpass.getpass(prompt_msg) if sys.stdin.isatty() else input(prompt_msg)).strip()
     if not key:
         raise RuntimeError("Missing CDSAPI_KEY.")
     key = _validate_cds_key(key)

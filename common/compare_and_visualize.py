@@ -30,6 +30,7 @@ if str(ROOT_DIR) not in sys.path:
 
 from common.download_common import prompt_choice, prompt_confirm, prompt_text
 from common.era5_loader import build_init_schedule, parse_ddmmyy_range
+from common.gui_prompts import FormField, GuiUnavailableError, can_use_gui, prompt_gui_form
 from common.metrics_io import ACC_NOTE, CANONICAL_VARS, CSV_FIELDNAMES, write_csv_with_fallback
 
 MODEL_DIR_ALIASES = {
@@ -590,8 +591,54 @@ def main() -> int:
     parser.add_argument("--anim-mode", choices=["rollout", "init_series", "both"], default=None)
     parser.add_argument("--regrid-to", type=float, default=None, help="Optional common global grid resolution in deg")
     parser.add_argument("--out-dir", type=Path, default=ROOT_DIR / "outputs")
+    parser.add_argument("--gui", action="store_true", help="Open desktop Tkinter GUI selector (dropdowns)")
+    parser.add_argument("--no-gui", action="store_true", help="Force terminal prompts instead of GUI")
     parser.add_argument("--non-interactive", action="store_true")
     args = parser.parse_args()
+
+    if not args.non_interactive and can_use_gui(force_gui=args.gui, no_gui=args.no_gui) and (args.gui or args.range_str is None):
+        try:
+            picked = prompt_gui_form(
+                title="AIWP_test — Compare Models & Generate Visuals",
+                instructions="Match the exact DDMMYY-DDMMYY window, Init Hour, Days, and Stride used in run_model.py.",
+                fields=[
+                    FormField("models", "Models (comma-separated)", "entry", default=args.models,
+                              help_text="Example: graphcast,fourcastnet,pangu (Default: graphcast,fourcastnet,pangu)"),
+                    FormField("range_str", "Date Range (DDMMYY-DDMMYY)", "entry", default=args.range_str or "011217-211217",
+                              help_text="Example: 011217-211217 or 011217-031217 (Default: 011217-211217)"),
+                    FormField("init_hour", "Init Hour (UTC)", "combo", default=args.init_hour or "00",
+                              options=["00", "06", "12", "18", "all"], readonly_combo=True),
+                    FormField("days", "Lead Days", "entry", default=str(args.days if args.days is not None else 10),
+                              help_text="Example: 10 (or 2 for POC; Default: 10)"),
+                    FormField("stride_days", "Stride Days", "entry", default=str(args.stride_days if args.stride_days is not None else 10),
+                              help_text="Example: 10 (or 2 for POC; Default: 10)"),
+                    FormField("anim_vars", "Animation Variables (1-2 comma-separated)", "entry",
+                              default=args.anim_vars or "temp_2m_C,geopotential_500hPa_m2s2"),
+                    FormField("anim_mode", "Animation Mode", "combo", default=args.anim_mode or "rollout",
+                              options=["rollout", "init_series", "both"], readonly_combo=True),
+                    FormField("regrid_to", "Common Grid (deg)", "combo",
+                              default=(str(args.regrid_to) if args.regrid_to is not None else "none"),
+                              options=["none", "1.0", "0.25"], readonly_combo=True,
+                              help_text="Pick '1.0' when comparing GraphCast small (1.0d) against 0.25d models; otherwise 'none'"),
+                    FormField("out_dir", "Outputs Folder", "dir", default=str(args.out_dir)),
+                ],
+                submit_label="Run Comparison",
+            )
+            if picked is None:
+                print("Cancelled.")
+                return 0
+            args.models = picked["models"] or "graphcast,fourcastnet,pangu"
+            args.range_str = picked["range_str"] or "011217-211217"
+            args.init_hour = picked["init_hour"] or "00"
+            args.days = int(picked["days"] or 10)
+            args.stride_days = int(picked["stride_days"] or args.days)
+            args.anim_vars = picked["anim_vars"] or "temp_2m_C,geopotential_500hPa_m2s2"
+            args.anim_mode = picked["anim_mode"] or "rollout"
+            args.regrid_to = None if picked["regrid_to"] == "none" else float(picked["regrid_to"])
+            if picked["out_dir"]:
+                args.out_dir = Path(picked["out_dir"])
+        except GuiUnavailableError:
+            pass
 
     models = [m.strip() for m in args.models.split(",") if m.strip()]
     if not models:
@@ -603,8 +650,8 @@ def main() -> int:
         raise ValueError("--range (ddmmyy-ddmmyy) is required in --non-interactive mode.")
     else:
         range_str = prompt_text(
-            "Enter comparison date range (ddmmyy-ddmmyy)",
-            default="010124-310124",
+            "Enter comparison date range in DDMMYY-DDMMYY format (Example: 011217-211217 for Dec 1-21 2017)",
+            default="011217-211217",
             validator=lambda s: (parse_ddmmyy_range(s), s)[1],
         )
 

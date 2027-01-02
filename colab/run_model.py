@@ -26,6 +26,7 @@ if str(ROOT_DIR) not in sys.path:
 from common.download_common import prompt_choice, prompt_confirm, prompt_text
 from common.env_checks import detect_nvidia_gpus, is_colab, run_env_checks
 from common.era5_loader import build_init_schedule, parse_ddmmyy_range
+from common.gui_prompts import FormField, GuiUnavailableError, can_use_gui, prompt_gui_form
 from common.backends.fourcastnet_backend import check_required_files as fcn_check, run_fourcastnet
 from common.backends.graphcast_backend import check_required_files as gc_check, run_graphcast
 from common.metrics_io import infer_domain_info, save_run_outputs
@@ -182,6 +183,8 @@ def main() -> int:
     parser.add_argument("--zarr", action="store_true", help="Also write forecast.zarr alongside forecast.nc")
     parser.add_argument("--check-only", action="store_true", help="Verify weights + ERA5 GRIBs + env checks and exit")
     parser.add_argument("--skip-plots", action="store_true", help="Skip individual model plots")
+    parser.add_argument("--gui", action="store_true", help="Open desktop Tkinter GUI selector (dropdowns)")
+    parser.add_argument("--no-gui", action="store_true", help="Force terminal prompts instead of GUI")
     parser.add_argument("--non-interactive", action="store_true", help="Fail fast on missing inputs; never prompt")
     args = parser.parse_args()
 
@@ -211,6 +214,61 @@ def main() -> int:
             print(f"Detected {len(gpus)} GPU(s): " + " | ".join(gpus))
         else:
             print("Detected 0 NVIDIA GPUs (CPU fallback).")
+
+    if not args.non_interactive and can_use_gui(force_gui=args.gui, no_gui=args.no_gui) and (args.gui or args.model is None):
+        try:
+            picked = prompt_gui_form(
+                title="AIWP_test — Run Global AI Weather Model",
+                instructions="Choose model, variant, DDMMYY-DDMMYY window (matching your downloaded ERA5 month), and output folders.",
+                fields=[
+                    FormField("model", "Model", "combo", default=args.model or "graphcast",
+                              options=["graphcast", "fourcastnet", "pangu"], readonly_combo=True,
+                              help_text="Pick one model per run so GPU VRAM clears cleanly between models (Default: graphcast)"),
+                    FormField("variant", "Variant / Checkpoint", "combo", default=args.variant or "operational",
+                              options=["operational", "small", "graphcast", "fcnv2_sm", "fcn", "pangu24_6", "pangu24", "pangu6"],
+                              help_text="GraphCast: operational|small|graphcast | FourCastNet: fcnv2_sm|fcn | Pangu: pangu24_6|pangu24|pangu6"),
+                    FormField("range_str", "Date Range (DDMMYY-DDMMYY)", "entry", default=args.range_str or "011217-211217",
+                              help_text="Format: DDMMYY-DDMMYY (Example: 011217-211217 for Dec 1-21 2017, or 011217-031217 for POC)"),
+                    FormField("init_hour", "Init Hour (UTC)", "combo", default=args.init_hour or "00",
+                              options=["00", "06", "12", "18", "all"], readonly_combo=True,
+                              help_text="UTC forecast start cycle (Default: 00)"),
+                    FormField("days", "Forecast Days", "entry", default=str(args.days if args.days is not None else 10),
+                              help_text="Forecast lead horizon 1..30 days (Example: 10, or 2 for POC; Default: 10)"),
+                    FormField("stride_days", "Stride Days", "entry", default=str(args.stride_days if args.stride_days is not None else 10),
+                              help_text="Spacing between init dates in days (Example: 10; Default: 10)"),
+                    FormField("precision", "Precision", "combo", default=args.precision or "bf16",
+                              options=["bf16", "fp16", "fp32"], readonly_combo=True,
+                              help_text="GraphCast: bf16 | FourCastNet: fp16 | Pangu/CPU: fp32 (Default: bf16)"),
+                    FormField("device", "Device", "combo", default=args.device or "auto",
+                              options=["auto", "cuda:0", "cpu"], help_text="Example: 'auto', 'cuda:0', or 'cpu' (Default: auto)"),
+                    FormField("datasets_dir", "Datasets Folder", "dir", default=str(datasets_dir),
+                              help_text="Folder containing single_levels/ & pressure_levels/ GRIBs"),
+                    FormField("out_dir", "Outputs & Cache Folder", "dir", default=str(args.out_dir),
+                              help_text="Folder to save forecasts/metrics/plots and weights (Default: ./outputs)"),
+                    FormField("check_only", "Pre-flight check only (verify GRIBs + weights without running GPU)", "bool",
+                              default=args.check_only),
+                ],
+                submit_label="Launch Model",
+            )
+            if picked is None:
+                print("Cancelled.")
+                return 0
+            args.model = picked["model"]
+            args.variant = picked["variant"]
+            args.range_str = picked["range_str"] or "011217-211217"
+            args.init_hour = picked["init_hour"]
+            args.days = int(picked["days"] or 10)
+            args.stride_days = int(picked["stride_days"] or args.days)
+            args.precision = picked["precision"]
+            args.device = picked["device"] or "auto"
+            if picked["datasets_dir"]:
+                datasets_dir = Path(picked["datasets_dir"])
+            if picked["out_dir"]:
+                args.out_dir = Path(picked["out_dir"])
+                args.cache_root = args.out_dir
+            args.check_only = bool(picked["check_only"])
+        except GuiUnavailableError:
+            pass
 
     raw_model = args.model
     if raw_model is None:
@@ -245,8 +303,8 @@ def main() -> int:
         if args.non_interactive:
             raise ValueError("--range (ddmmyy-ddmmyy) is required in --non-interactive mode.")
         range_str = prompt_text(
-            "Enter date range (ddmmyy-ddmmyy, e.g. 010124-310124)",
-            default="010124-310124",
+            "Enter date range in DDMMYY-DDMMYY format (Example: 011217-211217 for Dec 1-21 2017)",
+            default="011217-211217",
             validator=lambda s: (parse_ddmmyy_range(s), s)[1],
         )
     start_dt, end_dt = parse_ddmmyy_range(range_str)
