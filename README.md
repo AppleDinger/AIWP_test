@@ -10,38 +10,43 @@ Global-only evaluation pipeline for downloading ERA5 data, running **GraphCast (
 
 ---
 
-## Quick Start Inside Google Colab
+## Quick Start Inside Google Colab (Data First → Models Second)
 
-Run inside Colab cells (prefix shell commands with `!`):
+Run inside Colab cells (prefix shell commands with `!`). See [`COLAB_INSTRUCTIONS.md`](COLAB_INSTRUCTIONS.md) for how `drive.mount` works in VS Code.
 
 ```bash
-# 1. Clone the colab_run branch in the Colab VM
+# --- PHASE 1: Free CPU Runtime (Download Datasets First, 0 GPU Units) ---
+# 1. Mount Google Drive in VS Code (`Ctrl+Shift+P` -> "Colab: Mount Google Drive to Server...",
+#    or run `from google.colab import drive; drive.mount('/content/drive')`)
 !git clone -b colab_run --single-branch https://github.com/AppleDinger/AIWP_test.git /content/AIWP_test
 %cd /content/AIWP_test
 
-# 2. Install libeccodes, ffmpeg, and Python dependencies (keeps Colab CUDA jax/torch)
-!python colab/setup_colab.py --profile all
+# 2. Install lightweight dataset downloader (~5 sec, no ML deps yet) & set session CDS key
+!python colab/setup_colab.py --profile datasets --drive-dir /content/drive/MyDrive/AIWP_data
+# (Set os.environ["CDSAPI_URL"] / os.environ["CDSAPI_KEY"] via getpass)
 
-# 3. Download ERA5 datasets (targeted month/year recommended for Colab disk)
-!python common/submit_cds_year.py --years 2024 --months 01 --profile all --datasets-dir /content/AIWP_data/datasets --non-interactive
+# 3. Download ERA5 straight into mounted Google Drive
+!python common/submit_cds_year.py --years 2017 --months 12 --profile all --datasets-dir /content/drive/MyDrive/AIWP_data/datasets --workers 2 --non-interactive
 
-# 4. Download model weights & GraphCast stats
-!python colab/download_weights.py --profile all --variant operational --cache-root /content/AIWP_data/outputs --non-interactive
+# --- PHASE 2: GPU Runtime (Re-Mount Drive, Setup ML, Run Inference) ---
+# 4. Switch VS Code kernel to GPU (T4/L4/A100), re-mount Drive, clone repo, then setup ML & weights:
+!python colab/setup_colab.py --profile all --drive-dir /content/drive/MyDrive/AIWP_data
+!python colab/download_weights.py --profile all --variant operational --cache-root /content/drive/MyDrive/AIWP_data/outputs --non-interactive
 
 # 5. Run one model at a time (e.g. GraphCast operational)
 !python colab/run_model.py \
   --model graphcast --variant operational \
-  --range 010124-210124 --init-hour 00 --days 10 --stride-days 10 \
-  --datasets-dir /content/AIWP_data/datasets \
-  --cache-root /content/AIWP_data/outputs \
-  --out-dir /content/AIWP_data/outputs \
+  --range 011217-211217 --init-hour 00 --days 10 --stride-days 10 \
+  --datasets-dir /content/drive/MyDrive/AIWP_data/datasets \
+  --cache-root /content/drive/MyDrive/AIWP_data/outputs \
+  --out-dir /content/drive/MyDrive/AIWP_data/outputs \
   --non-interactive
 
 # 6. Run gated 3-model comparison & animations (after running all 3 models)
 !python common/compare_and_visualize.py \
   --models graphcast,fourcastnet,pangu \
-  --range 010124-210124 --init-hour 00 --days 10 --stride-days 10 \
-  --out-dir /content/AIWP_data/outputs \
+  --range 011217-211217 --init-hour 00 --days 10 --stride-days 10 \
+  --out-dir /content/drive/MyDrive/AIWP_data/outputs \
   --non-interactive
 ```
 

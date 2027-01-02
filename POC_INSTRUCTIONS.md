@@ -4,6 +4,8 @@ Step-by-step Proof of Concept (POC) instructions for:
 1. Uploading **1 month** of ERA5 GRIB data from your Windows PC to your **Google Drive** using `common/transfer_to_drive.py`.
 2. Running a lightweight **end-to-end 3-model smoke test** on **Colab Free (`1× T4`)** inside **VS Code** before upgrading to Colab Pro.
 
+> **Slow home upload?** Skip Parts 1–2 below and follow **Phase 1 (Colab CPU → Mounted Drive)** in [`COLAB_INSTRUCTIONS.md`](COLAB_INSTRUCTIONS.md) to download 1 month directly on Colab's fast network into Google Drive first, then return here at **Part 3** (switch kernel to GPU and re-mount Drive).
+
 ---
 
 ## Part 1 — Get a Google Drive Token in 20 Seconds (No Project Setup)
@@ -57,15 +59,17 @@ Then upload **1 month** first (example below uses **December 2017**; adjust `--y
 2. Open [`colab/AIWP_Colab_Runner.ipynb`](colab/AIWP_Colab_Runner.ipynb).
 3. Click **Select Kernel** (top-right) → **Colab** → **New Colab Server** → sign in → choose **GPU → T4**.
 
-### Step 2 — Mount Drive & Install Colab Dependencies
-Run in notebook cells (or use Cells 1–3 in `AIWP_Colab_Runner.ipynb` with `USE_GOOGLE_DRIVE = True`):
+### Step 2 — Re-Mount Drive & Install Colab Dependencies
+Because switching to a GPU server gives you a fresh Colab VM, re-mount your Google Drive first (`Ctrl+Shift+P` → **`Colab: Mount Google Drive to Server...`**, or run Step 1 in [`colab/AIWP_Colab_Runner.ipynb`](colab/AIWP_Colab_Runner.ipynb) with `USE_GOOGLE_DRIVE = True`), then run Steps 2 & 6 in the notebook (or run these cells directly):
 
 ```python
-# Cell 1: Check GPU/RAM and mount Google Drive
+# Cell 1: Check GPU/RAM and mount Google Drive (no ya29... token needed)
+from pathlib import Path
 !nvidia-smi
 !free -h
-from google.colab import drive
-drive.mount("/content/drive")
+if not Path("/content/drive/MyDrive").exists():
+    from google.colab import drive
+    drive.mount("/content/drive")
 ```
 
 ```bash
